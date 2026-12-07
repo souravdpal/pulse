@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getAnonymousUser } from "@/lib/anonymous-user";
 
-const eventType = z.enum(["play_start", "play_progress", "play_complete", "skip", "seek", "like", "unlike", "add_playlist", "search", "search_click", "impression", "replay", "playback_error"]);
+const eventType = z.enum(["play_start", "play_progress", "play_complete", "skip", "seek", "like", "unlike", "rating", "add_playlist", "search", "search_click", "impression", "replay", "playback_error"]);
 const eventSchema = z.object({
   type: eventType,
   trackId: z.string().max(128).optional(),
@@ -19,7 +19,11 @@ const eventSchema = z.object({
   hour: z.number().int().min(0).max(23),
   dow: z.number().int().min(0).max(6),
   ts: z.number().int().positive(),
-}).strict();
+}).strict().superRefine((event, context) => {
+  if (event.type === "rating" && !/^rating:[0-5]:[1-5]$/.test(event.context ?? "")) {
+    context.addIssue({ code: "custom", message: "Song ratings must use a 1 to 5 star value.", path: ["context"] });
+  }
+});
 const batchSchema = z.object({ events: z.array(eventSchema).min(1).max(100) }).strict();
 
 function errorResponse(code: string, message: string, status: number) {
@@ -41,7 +45,7 @@ async function ingest(request: Request) {
     const { id: userId } = await getAnonymousUser();
     const events = parsed.data.events.map((event) => {
       const bucket = Math.floor(event.ts / 5000);
-      const eventIdentity = event.trackId ?? event.query ?? "";
+      const eventIdentity = event.type === "rating" ? `${event.trackId ?? ""}:${event.context ?? event.listenedSec ?? ""}` : event.trackId ?? event.query ?? "";
       const dedupeKey = createHash("sha256").update(`${userId}|${event.sessionId}|${event.type}|${eventIdentity}|${bucket}`).digest("hex");
       return {
         ...event,
@@ -73,7 +77,7 @@ async function ingest(request: Request) {
         FROM resolved
         WHERE track_id IS NULL OR resolved_track_id IS NOT NULL
         ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
-        RETURNING user_id, track_id, artist_id, type, listened_sec, duration_sec, created_at, hour, dow
+        RETURNING user_id, track_id, artist_id, type, listened_sec, duration_sec, context, created_at, hour, dow
       ), track_rollup AS (
         SELECT user_id, track_id,
           sum(CASE
@@ -84,6 +88,7 @@ async function ingest(request: Request) {
             WHEN type = 'add_playlist' THEN 4.0
             WHEN type = 'search_click' THEN 1.0
             WHEN type = 'unlike' THEN -4.0
+            WHEN type = 'rating' THEN (split_part(context,':',3)::real - split_part(context,':',2)::real) * 2.0
             WHEN type = 'play_progress' AND duration_sec > 0 AND listened_sec / duration_sec > 0.5 THEN 1.5
             WHEN type = 'skip' AND listened_sec < 10 THEN -3.0
             WHEN type = 'skip' AND listened_sec < 30 THEN -1.5
@@ -111,6 +116,7 @@ async function ingest(request: Request) {
             WHEN type = 'play_complete' THEN 3.0 WHEN type = 'replay' THEN 4.0
             WHEN type = 'like' THEN 5.0 WHEN type = 'add_playlist' THEN 4.0
             WHEN type = 'search_click' THEN 1.0 WHEN type = 'unlike' THEN -4.0
+            WHEN type = 'rating' THEN (split_part(context,':',3)::real - split_part(context,':',2)::real) * 2.0
             WHEN type = 'play_progress' AND duration_sec > 0 AND listened_sec / duration_sec > 0.5 THEN 1.5
             WHEN type = 'skip' AND listened_sec < 10 THEN -3.0
             WHEN type = 'skip' AND listened_sec < 30 THEN -1.5

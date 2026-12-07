@@ -5,13 +5,8 @@ import { playerActions } from "@/lib/player/usePlayer";
 import { PlaylistPicker } from "@/components/playlist-picker";
 import type { Track } from "@/lib/music";
 import { highQualityArtwork } from "@/lib/music";
-import { normalizeSearch } from "@/lib/youtube";
 import type { ExternalArtistProfile } from "@/lib/youtube";
-
-function artistHref(id: string, name: string) {
-  const route = id || normalizeSearch(name).replace(/\s+/g, "-");
-  return `/artist/${encodeURIComponent(route)}`;
-}
+import { artistHref } from "@/lib/artist-url";
 
 export function ArtistProfileExperience({ profile }: { profile: ExternalArtistProfile }) {
   const tracks = profile.tracks;
@@ -35,7 +30,7 @@ export function ArtistProfileExperience({ profile }: { profile: ExternalArtistPr
       {tracks.length ? <div className="track-list playlist-track-list">{tracks.map((track, index) => <div className="track-row playlist-row" key={track.ytId}>
         <span className="track-index">{String(index + 1).padStart(2, "0")}</span>
         <span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(track.cover, track.ytId)})` }} />
-        <button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index)}><strong>{track.title}</strong><span>{track.artist}</span></button>
+        <span className="artist-track-copy"><button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index)}><strong>{track.title}</strong></button><Link className="recommend-artist" href={artistHref(track.artist, profile.artist.id)}>{track.artist}</Link></span>
         <span className="track-duration">{track.durationSec ? `${Math.floor(track.durationSec / 60)}:${String(track.durationSec % 60).padStart(2, "0")}` : "—"}</span>
         <PlaylistPicker compact ytId={track.ytId} />
       </div>)}</div> : <p className="search-message">No playable songs were returned for this artist. Try searching the artist again.</p>}

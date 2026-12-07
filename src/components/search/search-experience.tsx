@@ -9,18 +9,16 @@ import { trackEvent } from "@/lib/tracking/tracker";
 import { useSearchParams } from "next/navigation";
 import { PlaylistPicker } from "@/components/playlist-picker";
 import { HomeRecommendations } from "@/components/home-recommendations";
+import { artistHref } from "@/lib/artist-url";
 
 type ResultTrack = { id: string; ytId: string; artistId?: string; audioUrl?: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number };
 type Shelf = { id: string; title: string; items: ResultTrack[] };
 type SearchData = { tracks: ResultTrack[]; artists: { id: string; artistId?: string; name: string; image?: string }[]; related: Shelf[]; notice?: string };
 type SearchMode = "songs" | "mixes";
+type MoodSuggestion = { name: string; query: string; detail: string; tone: string; icon: string };
 
 function toTrack(result: ResultTrack, index: number): Track {
   return { id: result.id, ytId: result.ytId || undefined, audioUrl: result.audioUrl, title: result.title, artist: result.artist, album: result.genre ?? (result.audioUrl ? "Direct audio" : "YouTube"), duration: `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}`, durationSec: result.durationSec, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: highQualityArtwork(result.cover, result.ytId) };
-}
-
-function artistHref(name: string, artistId?: string) {
-  return `/artist/${encodeURIComponent(artistId || name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}`;
 }
 
 function directAudioResult(value: string): ResultTrack | null {
@@ -49,7 +47,25 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<SearchMode>("songs");
+  const [moodSuggestions, setMoodSuggestions] = useState<MoodSuggestion[]>(defaultMoods);
   const trackedQuery = useRef("");
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/recommend?mode=home", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((body) => {
+      if (!active || !Array.isArray(body?.shelves)) return;
+      const items: ResultTrack[] = (body.shelves as Array<{ items?: ResultTrack[] }>).flatMap((shelf) => shelf.items ?? []);
+      const genres = [...new Set(items.map((item) => item.genre).filter((genre): genre is string => Boolean(genre)))].slice(0, 4);
+      const artists = [...new Set(items.map((item) => item.artist).filter((artist: string) => artist && artist !== "Unknown artist"))].slice(0, 4);
+      const palette = ["mood-sunrise", "mood-plum", "mood-lime", "mood-blue"];
+      const icons = ["☼", "✳", "↗", "◌"];
+      const personalized = genres.length
+        ? genres.map((genre, index) => ({ name: genre.replace(/\b\w/g, (char) => char.toUpperCase()), query: `${genre} songs`, detail: "A sound you come back to", tone: palette[index % 4], icon: icons[index % 4] }))
+        : artists.map((artist, index) => ({ name: `More like ${artist}`, query: `${artist} similar artists`, detail: "Picked from your listening", tone: palette[index % 4], icon: icons[index % 4] }));
+      if (personalized.length) setMoodSuggestions(personalized);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     const term = query.trim();
@@ -90,7 +106,7 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
 
   return <>
     <form className="large-search" role="search" onSubmit={(event) => { event.preventDefault(); document.getElementById("search-results")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span aria-hidden="true">⌕</span><input aria-label="Search music" placeholder="Try “late night drives”" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="submit" aria-label="Submit search">Search</button></form>
-    {query.trim().length < 2 ? <><div className="section-heading search-heading"><div><div className="eyebrow muted">START WITH A FEELING</div><h2>Browse by mood</h2></div></div><div className="mood-grid">{moods.map((mood) => <button onClick={() => setQuery(mood.query)} className={`mood-card ${mood.tone}`} key={mood.name}><span className="mood-icon">{mood.icon}</span><strong>{mood.name}</strong><span>{mood.detail}</span><span className="mood-arrow">↗</span></button>)}</div><div className="search-footnote"><span>✳</span> Your next favorite is closer than you think.</div><HomeRecommendations mode="discovery" /></> : <section className="search-results" aria-live="polite" id="search-results">
+    {query.trim().length < 2 ? <><div className="section-heading search-heading"><div><div className="eyebrow muted">BASED ON WHAT YOU PLAY</div><h2>Your sound, right now</h2></div></div><div className="mood-grid">{moodSuggestions.map((mood) => <button onClick={() => setQuery(mood.query)} className={`mood-card ${mood.tone}`} key={mood.name}><span className="mood-icon">{mood.icon}</span><strong>{mood.name}</strong><span>{mood.detail}</span><span className="mood-arrow">↗</span></button>)}</div><div className="search-footnote"><span>✳</span> Suggestions shift as your listening does.</div><HomeRecommendations mode="discovery" /></> : <section className="search-results" aria-live="polite" id="search-results">
       <div className="search-tabs" role="tablist" aria-label="Search result type"><button role="tab" aria-selected={mode === "songs"} className={mode === "songs" ? "selected" : ""} onClick={() => setMode("songs")} type="button">Songs</button><button role="tab" aria-selected={mode === "mixes"} className={mode === "mixes" ? "selected" : ""} onClick={() => setMode("mixes")} type="button">Mixes &amp; videos</button></div>
       <div className="section-heading search-heading"><div><div className="eyebrow muted">YOUR SEARCH</div><h2>{!showingDirectAudio && loading ? "Finding your frequency…" : `Results for “${query.trim()}”`}</h2></div></div>
       {!showingDirectAudio && error && <p className="search-message" role="alert">{error}</p>}
@@ -104,7 +120,7 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
   </>;
 }
 
-const moods = [
+const defaultMoods: MoodSuggestion[] = [
   { name: "Slow mornings", query: "lofi", detail: "Soft, warm, unhurried", tone: "mood-sunrise", icon: "☼" },
   { name: "In your feels", query: "soul", detail: "A little bit of everything", tone: "mood-plum", icon: "✳" },
   { name: "Good energy", query: "indie pop", detail: "Find your second wind", tone: "mood-lime", icon: "↗" },

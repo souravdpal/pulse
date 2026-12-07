@@ -3,6 +3,7 @@
 # dependencies
 /node_modules
 /.venv
+/android
 __pycache__/
 *.py[cod]
 /.pnp
@@ -18,6 +19,7 @@ __pycache__/
 
 # next.js
 /.next/
+/.gradle-home/
 /out/
 
 # production

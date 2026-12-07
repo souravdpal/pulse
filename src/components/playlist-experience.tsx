@@ -7,6 +7,7 @@ import { playerActions } from "@/lib/player/usePlayer";
 import { highQualityArtwork, type Track } from "@/lib/music";
 import { notifyPlaylistsChanged } from "@/lib/playlists/events";
 import { useAuthSession } from "@/components/auth-session-provider";
+import { artistHref } from "@/lib/artist-url";
 
 type PlaylistTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number | null; cover: string };
 type Playlist = { id: string; name: string; kind: string; coverUrl: string | null; cover: string | null };
@@ -122,7 +123,7 @@ export function PlaylistExperience({ id }: { id: string }) {
     {tracks.length ? <div className="track-list playlist-track-list">{tracks.map((track, index) => <div className="track-row playlist-row" key={track.ytId}>
       <span className="track-index">{String(index + 1).padStart(2, "0")}</span>
       <span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(track.cover, track.ytId)})` }} />
-      <button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index, "playlist")}><strong>{track.title}</strong><span>{track.artist}</span></button>
+      <span className="artist-track-copy"><button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index, "playlist")}><strong>{track.title}</strong></button><Link className="recommend-artist" href={artistHref(track.artist)}>{track.artist}</Link></span>
       <span className="track-duration">{track.durationSec ? `${Math.floor(track.durationSec / 60)}:${String(track.durationSec % 60).padStart(2, "0")}` : "—"}</span>
       <button className="playlist-remove" aria-label={`Remove ${track.title}`} onClick={() => void remove(track)}>×</button>
     </div>)}</div> : !loading && !error ? <div className="recommend-empty"><strong>This playlist is ready for your songs.</strong><span>Search for music and add it to this playlist.</span><Link className="feature-cta" href="/search">Find music <span>⌕</span></Link></div> : null}

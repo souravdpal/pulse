@@ -10,7 +10,7 @@ export type PlayerStatus = "idle" | "loading" | "playing" | "paused" | "bufferin
 type SleepTimer = number | "end" | null;
 export type QueueSource = "standard" | "playlist";
 type PlayerState = { current: Track | null; queue: Track[]; index: number; queueSource: QueueSource; status: PlayerStatus; position: number; duration: number; volume: number; repeat: "off" | "all" | "one"; shuffle: boolean; dockVisible: boolean; sleepTimer: SleepTimer };
-const initial: PlayerState = { current: null, queue: [], index: -1, queueSource: "standard", status: "idle", position: 0, duration: 0, volume: 0.8, repeat: "off", shuffle: false, dockVisible: true, sleepTimer: null };
+const initial: PlayerState = { current: null, queue: [], index: -1, queueSource: "standard", status: "idle", position: 0, duration: 0, volume: 0.8, repeat: "off", shuffle: false, dockVisible: false, sleepTimer: null };
 let state = initial;
 let provider: PlaybackProvider | null = null;
 const subscribers = new Set<() => void>();
@@ -24,7 +24,7 @@ export const playerActions = {
   playTrack(track: Track, queue: Track[] = [track], index = 0, queueSource: QueueSource = "standard") {
     if (!track.audioUrl && !track.ytId) return;
     setState({ current: track, queue, index, queueSource, status: "loading", position: 0, duration: 0 });
-    provider?.load(track);
+    provider?.load(track, { queue, index });
     provider?.play();
   },
   play() {
@@ -41,6 +41,11 @@ export const playerActions = {
   setVolume(volume: number) { provider?.setVolume(volume); setState({ volume }); },
   updateTime(position: number, duration: number) { setState({ position, duration }); },
   updateStatus(status: PlayerStatus) { setState({ status }); },
+  syncNative(trackId: string, status: PlayerStatus, position: number, duration: number) {
+    const index = state.queue.findIndex((track) => track.id === trackId);
+    if (index >= 0) setState({ current: state.queue[index], index, status, position, duration });
+    else setState({ status, position, duration });
+  },
   restore(value: Partial<PlayerState>) { setState({ ...value, status: "paused" }); },
   setModes(value: { repeat: "off" | "all" | "one"; shuffle: boolean }) { setState(value); },
   toggleShuffle() { setState({ shuffle: !state.shuffle }); },

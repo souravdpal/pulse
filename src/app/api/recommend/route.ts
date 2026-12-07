@@ -40,7 +40,8 @@ export async function GET(request: Request) {
       return NextResponse.json({ tracks, cursor, nextCursor: cursor + 1, hasMore: tracks.length > 0 }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const isHome = params.get("mode") === "home";
-    if (isHome) {
+    const forceFresh = params.has("fresh");
+    if (isHome && !forceFresh) {
       const [cached] = await sql`SELECT payload FROM recommendation_cache WHERE user_id=${userId}::uuid AND mode='home-personal-v3' AND expires_at>now() LIMIT 1`;
       if (cached?.payload) {
         const payload = cached.payload as { shelves?: Array<{ items?: Array<{ ytId: string }> }> };
@@ -70,7 +71,7 @@ export async function GET(request: Request) {
           AND t.duration_sec BETWEEN 45 AND 599 AND t.title !~* '(mix|playlist|live|compilation|full album|radio)'
           AND (${showExplicit} OR t.is_explicit = false)
           AND (stats.last_played IS NULL OR stats.last_played < now() - interval '7 days')
-        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(aff.last_played,now())))/86400.0/120.0))) DESC, COALESCE(t.view_count,0) DESC LIMIT 16
+        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(aff.last_played,now())))/86400.0/120.0))) DESC, random() LIMIT 16
       `,
       sql`
         SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
@@ -89,7 +90,7 @@ export async function GET(request: Request) {
           AND t.duration_sec BETWEEN 45 AND 599 AND t.title !~* '(mix|playlist|live|compilation|full album|radio)'
           AND (${showExplicit} OR t.is_explicit = false)
           AND (stats.last_played IS NULL OR stats.last_played < now() - interval '7 days')
-        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(activity.last_activity,now())))/86400.0/120.0))) DESC, COALESCE(t.view_count,0) DESC LIMIT 16
+        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(activity.last_activity,now())))/86400.0/120.0))) DESC, random() LIMIT 16
       `,
       sql`
         SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,

@@ -14,6 +14,10 @@ export class HybridPlaybackProvider implements PlaybackProvider {
   private readonly unsubscribers: Array<() => void> = [];
   private active: PlaybackProvider;
   private activeKind: "audio" | "youtube" = "youtube";
+  private nativeActive = false;
+  private nativePosition = 0;
+  private nativeDuration = 0;
+  private readonly previousNativeHandler = window.__nativeTransport;
 
   constructor(mount: HTMLElement, audioElement: HTMLAudioElement) {
     this.youtube = new YouTubeProvider(mount);
@@ -21,10 +25,40 @@ export class HybridPlaybackProvider implements PlaybackProvider {
     this.active = this.youtube;
     this.bind(this.audio, "audio");
     this.bind(this.youtube, "youtube");
+    window.__nativeTransport = (json) => {
+      this.previousNativeHandler?.(json);
+      if (!this.nativeActive) return;
+      try {
+        const state = JSON.parse(json) as { state: string; position: number; duration: number; index: number };
+        this.nativePosition = state.position / 1000;
+        this.nativeDuration = state.duration / 1000;
+        if (state.state === "playing") this.emit("playing");
+        else if (state.state === "paused") this.emit("paused");
+        else if (state.state === "buffering") this.emit("buffering");
+        else if (state.state === "ended") this.emit("ended");
+        else if (state.state === "error") this.emit("error", "Native playback failed.");
+        this.emit("timeupdate", this.nativePosition);
+        window.dispatchEvent(new CustomEvent("pulse-native-transport", { detail: state }));
+      } catch { /* Ignore malformed native state events. */ }
+    };
   }
 
-  load(track: Track, options: { startSeconds?: number } = {}) {
+  load(track: Track, options: { startSeconds?: number; queue?: Track[]; index?: number } = {}) {
     if (resolveAudioSource(track)) {
+      const native = typeof window !== "undefined" ? window.NativePlayer : undefined;
+      if (native) {
+        this.audio.pause();
+        if (this.active !== this.youtube) this.active.pause();
+        this.activeKind = "audio";
+        this.nativeActive = true;
+        const queue = options.queue ?? [track];
+        const directQueue = queue.map((item, index) => ({ item, index, source: resolveAudioSource(item) })).filter((entry) => entry.source);
+        const startIndex = Math.max(0, directQueue.findIndex((entry) => entry.item.id === track.id));
+        const items = directQueue.map(({ item, source }) => ({ id: item.id, url: source!.url, title: source!.title, artist: source!.artist, album: source!.album, artwork: source!.artwork }));
+        native.load(JSON.stringify(items), startIndex, false);
+        return;
+      }
+      this.nativeActive = false;
       if (this.active !== this.audio) this.active.pause();
       this.active = this.audio;
       this.activeKind = "audio";
@@ -32,6 +66,9 @@ export class HybridPlaybackProvider implements PlaybackProvider {
       return;
     }
     if (track.ytId) {
+      if (this.nativeActive) window.NativePlayer?.pause();
+      if (this.nativeActive) window.NativePlayer?.pause();
+      this.nativeActive = false;
       if (this.active !== this.youtube) this.active.pause();
       this.active = this.youtube;
       this.activeKind = "youtube";
@@ -40,12 +77,12 @@ export class HybridPlaybackProvider implements PlaybackProvider {
     }
     this.emit("error", "This track has no playable audio source.");
   }
-  play() { this.active.play(); }
-  pause() { this.active.pause(); }
-  seek(seconds: number) { this.active.seek(seconds); }
+  play() { if (this.nativeActive) window.NativePlayer?.play(); else this.active.play(); }
+  pause() { if (this.nativeActive) window.NativePlayer?.pause(); else this.active.pause(); }
+  seek(seconds: number) { if (this.nativeActive) window.NativePlayer?.seek(seconds); else this.active.seek(seconds); }
   setVolume(volume: number) { this.audio.setVolume(volume); this.youtube.setVolume(volume); }
-  getPosition() { return this.active.getPosition(); }
-  getDuration() { return this.active.getDuration(); }
+  getPosition() { return this.nativeActive ? this.nativePosition : this.active.getPosition(); }
+  getDuration() { return this.nativeActive ? this.nativeDuration : this.active.getDuration(); }
   isDirectAudioActive() { return this.activeKind === "audio"; }
   on(event: PlaybackEvent, listener: PlaybackListener) {
     const group = this.listeners.get(event) ?? new Set<PlaybackListener>();
@@ -55,6 +92,7 @@ export class HybridPlaybackProvider implements PlaybackProvider {
   }
   destroy() {
     this.unsubscribers.forEach((unsubscribe) => unsubscribe());
+    window.__nativeTransport = this.previousNativeHandler;
     this.audio.destroy();
     this.youtube.destroy();
     this.listeners.clear();

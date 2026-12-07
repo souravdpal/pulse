@@ -4,8 +4,15 @@ export type PlaybackEvent = "ready" | "playing" | "paused" | "ended" | "bufferin
 
 export type PlaybackListener = (value?: number | string) => void;
 
+declare global {
+  interface Window {
+    NativePlayer?: { load(queueJson: string, index: number, play: boolean): void; play(): void; pause(): void; seek(seconds: number): void };
+    __nativeTransport?: (json: string) => void;
+  }
+}
+
 export interface PlaybackProvider {
-  load(track: Track, options?: { startSeconds?: number }): void;
+  load(track: Track, options?: { startSeconds?: number; queue?: Track[]; index?: number }): void;
   play(): void;
   pause(): void;
   seek(seconds: number): void;

@@ -6,10 +6,12 @@ import { HybridPlaybackProvider } from "@/lib/player/HybridPlaybackProvider";
 import type { PlaybackEvent } from "@/lib/player/PlaybackProvider";
 import { addListenedSeconds, getListenedSeconds, trackEvent } from "@/lib/tracking/tracker";
 import { resolveAudioSource } from "@/lib/audio/source";
+import { useRouter } from "next/navigation";
 
 const events: PlaybackEvent[] = ["ready", "playing", "paused", "ended", "buffering", "error", "autoplayblocked", "timeupdate"];
 
 export function PlayerEngine() {
+  const router = useRouter();
   const mountRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const { status, dockVisible, current: currentTrack, duration: trackDuration, position: trackPosition } = usePlayer();
@@ -64,12 +66,23 @@ export function PlayerEngine() {
   }, [currentTrack]);
   useEffect(() => {
     const saved = window.localStorage.getItem("pulse:video-dock-visible");
-    if (saved !== null) playerActions.setDockVisible(saved === "true");
+    if (saved !== null) window.localStorage.removeItem("pulse:video-dock-visible");
+    playerActions.setDockVisible(false);
     const sleepTimer = window.localStorage.getItem("pulse:sleep-timer");
     if (sleepTimer === "end") playerActions.setSleepTimer("end");
     else if (sleepTimer && Number.isFinite(Number(sleepTimer)) && Number(sleepTimer) > Date.now()) playerActions.setSleepTimer(Number(sleepTimer));
     else if (sleepTimer) window.localStorage.removeItem("pulse:sleep-timer");
   }, []);
+  useEffect(() => {
+    const onNativeTransport = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; state?: string; position?: number; duration?: number }>).detail;
+      const status = detail.state === "playing" ? "playing" : detail.state === "buffering" ? "buffering" : detail.state === "error" ? "error" : "paused";
+      playerActions.syncNative(detail.id ?? "", status, (detail.position ?? 0) / 1000, (detail.duration ?? 0) / 1000);
+      if (detail.state === "playing" && window.location.pathname !== "/now-playing") router.push("/now-playing");
+    };
+    window.addEventListener("pulse-native-transport", onNativeTransport);
+    return () => window.removeEventListener("pulse-native-transport", onNativeTransport);
+  }, [router]);
   useEffect(() => {
     const mount = mountRef.current;
     const audio = audioRef.current;

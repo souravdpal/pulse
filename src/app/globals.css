@@ -268,3 +268,4 @@ body{background:radial-gradient(ellipse at 82% -8%,#b5cb7c0b,transparent 36%),va
   .sidebar-playlist-list{flex-shrink:0;max-height:min(34vh,220px)}
   .sidebar-bottom{flex-shrink:0}
 }
+.audio-source-element{position:fixed;left:-2px;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none}

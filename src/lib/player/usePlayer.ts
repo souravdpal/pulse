@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { PlaybackProvider } from "./PlaybackProvider";
 import type { Track } from "@/lib/music";
 import { getListenedSeconds, trackEvent } from "@/lib/tracking/tracker";
+import { nextQueueIndex, previousQueueIndex } from "./queue";
 
 export type PlayerStatus = "idle" | "loading" | "playing" | "paused" | "buffering" | "blocked" | "error";
 type SleepTimer = number | "end" | null;
@@ -21,20 +22,20 @@ export const playerActions = {
   attach(nextProvider: PlaybackProvider) { provider = nextProvider; },
   detach(oldProvider: PlaybackProvider) { if (provider === oldProvider) provider = null; },
   playTrack(track: Track, queue: Track[] = [track], index = 0, queueSource: QueueSource = "standard") {
-    const ytId = track.ytId;
-    if (!ytId) return;
+    if (!track.audioUrl && !track.ytId) return;
     setState({ current: track, queue, index, queueSource, status: "loading", position: 0, duration: 0 });
-    provider?.load(ytId);
+    provider?.load(track);
     provider?.play();
   },
   play() {
-    if (state.current?.ytId && state.position > 0) provider?.load(state.current.ytId, { startSeconds: state.position });
+    if (state.current) provider?.load(state.current, { startSeconds: state.position });
     provider?.play();
     setState({ status: "loading" });
   },
   pause() { provider?.pause(); setState({ status: "paused" }); },
   seek(position: number) {
-    if (state.current?.ytId) trackEvent({ type: "seek", trackId: state.current.ytId, positionSec: position, durationSec: state.duration, listenedSec: getListenedSeconds(state.current.ytId) });
+    const trackId = state.current?.ytId ?? state.current?.id;
+    if (trackId) trackEvent({ type: "seek", trackId, positionSec: position, durationSec: state.duration, listenedSec: getListenedSeconds(trackId) });
     provider?.seek(position); setState({ position });
   },
   setVolume(volume: number) { provider?.setVolume(volume); setState({ volume }); },
@@ -68,45 +69,39 @@ export const playerActions = {
   setDockVisible(dockVisible: boolean) { setState({ dockVisible }); if (typeof window !== "undefined") window.localStorage.setItem("pulse:video-dock-visible", String(dockVisible)); },
   next(ended = false) {
     if (!state.queue.length) return;
-    const trackId = state.current?.ytId;
+    const trackId = state.current?.ytId ?? state.current?.id;
     if (!ended && trackId) {
       const listenedSec = getListenedSeconds(trackId);
       if (listenedSec < 30 || (state.duration > 0 && listenedSec / state.duration < 0.4)) {
         trackEvent({ type: "skip", trackId, listenedSec, durationSec: state.duration, positionSec: state.position });
       }
     }
-    if (state.repeat === "one") { this.seek(0); this.play(); return; }
-    let nextIndex = state.index + 1;
-    if (state.shuffle && state.queue.length > 1) {
-      const choices = state.queue.map((_, index) => index).filter((index) => index !== state.index);
-      nextIndex = choices[Math.floor(Math.random() * choices.length)];
-    } else if (nextIndex >= state.queue.length) {
-      if (state.repeat !== "all") {
-        this.pause();
-        const seed = state.current?.ytId;
-        if (ended && state.queueSource !== "playlist" && seed && !radioLoading) {
-          radioLoading = true;
-          void fetch("/api/settings", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then(async (settings) => {
-            if (!settings?.settings?.autoplay) return;
-            const response = await fetch(`/api/recommend?seed=${encodeURIComponent(seed)}`, { cache: "no-store" });
-            if (!response.ok) return;
-            const data = await response.json();
-            const items = Array.isArray(data?.tracks) ? data.tracks as Array<{ id:string; ytId:string; title:string; artist:string; durationSec:number; cover:string; genre?:string|null }> : [];
-            const queue = items.map((item,index) => ({ id:item.id, ytId:item.ytId, title:item.title, artist:item.artist, album:item.genre ?? "Pulse Radio", duration:`${Math.floor(item.durationSec/60)}:${String(item.durationSec%60).padStart(2,"0")}`, color:["#829275","#b78569","#8783a1","#c18e63"][index%4], image:item.cover }));
-            if (queue.length) this.playTrack(queue[0], queue, 0);
-          }).catch(() => undefined).finally(() => { radioLoading = false; });
-        }
-        return;
+    const nextIndex = nextQueueIndex(state.index, state.queue.length, state.shuffle, state.repeat);
+    if (nextIndex === null) {
+      this.pause();
+      const seed = state.current?.ytId;
+      if (ended && state.queueSource !== "playlist" && seed && !radioLoading) {
+        radioLoading = true;
+        void fetch("/api/settings", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then(async (settings) => {
+          if (!settings?.settings?.autoplay) return;
+          const response = await fetch(`/api/recommend?seed=${encodeURIComponent(seed)}`, { cache: "no-store" });
+          if (!response.ok) return;
+          const data = await response.json();
+          const items = Array.isArray(data?.tracks) ? data.tracks as Array<{ id:string; ytId:string; title:string; artist:string; durationSec:number; cover:string; genre?:string|null }> : [];
+          const queue = items.map((item,index) => ({ id:item.id, ytId:item.ytId, title:item.title, artist:item.artist, album:item.genre ?? "Pulse Radio", duration:`${Math.floor(item.durationSec/60)}:${String(item.durationSec%60).padStart(2,"0")}`, durationSec:item.durationSec, color:["#829275","#b78569","#8783a1","#c18e63"][index%4], image:item.cover }));
+          if (queue.length) this.playTrack(queue[0], queue, 0);
+        }).catch(() => undefined).finally(() => { radioLoading = false; });
       }
-      nextIndex = 0;
+      return;
     }
+    if (nextIndex === state.index) { this.seek(0); this.play(); return; }
     this.playTrack(state.queue[nextIndex], state.queue, nextIndex);
   },
   previous() {
     if (!state.queue.length) return;
-    if (state.position > 3) { this.seek(0); return; }
-    const index = Math.max(0, state.index - 1);
-    this.playTrack(state.queue[index], state.queue, index);
+    const previous = previousQueueIndex(state.index, state.position, state.queue.length);
+    if (previous.restartCurrent) { this.seek(0); return; }
+    this.playTrack(state.queue[previous.index], state.queue, previous.index);
   },
 };
 

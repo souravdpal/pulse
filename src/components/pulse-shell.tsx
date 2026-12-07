@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { PlayerBarSlot } from "@/components/player-bar-slot";
-import { AuthSessionProvider } from "@/components/auth-session-provider";
 import { UserMenu, SidebarProfile } from "@/components/user-menu";
 import { TopSearch, HistoryButtons } from "@/components/top-search";
 import { ActiveNavigation } from "@/components/active-navigation";
@@ -14,8 +13,7 @@ const navItems = [
 ];
 
 export function PulseShell({ children }: { children: React.ReactNode }) {
-  return <AuthSessionProvider>
-    <div className="app-shell">
+  return <div className="app-shell">
       <aside className="sidebar">
         <Link className="brand" href="/" aria-label="Pulse home"><span className="brand-mark">p</span><span>pulse<span className="brand-period">.</span></span></Link>
         <div className="side-label">MENU</div>
@@ -41,6 +39,5 @@ export function PulseShell({ children }: { children: React.ReactNode }) {
           <ActiveNavigation items={navItems} mobile />
         </Suspense>
       </nav>
-    </div>
-  </AuthSessionProvider>;
+    </div>;
 }

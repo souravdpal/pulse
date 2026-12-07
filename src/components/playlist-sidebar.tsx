@@ -30,7 +30,7 @@ export function PlaylistSidebar() {
   useEffect(() => {
     requestVersion.current += 1;
     const handleChange = () => void refresh();
-    setPlaylists([]);
+    queueMicrotask(() => setPlaylists([]));
     if (!loading) queueMicrotask(handleChange);
     window.addEventListener("pulse:playlists-changed", handleChange);
     return () => window.removeEventListener("pulse:playlists-changed", handleChange);

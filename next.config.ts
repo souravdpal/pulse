@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   turbopack: { root: process.cwd() },
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: { useTypeScriptCli: false },
 };
 
 export default nextConfig;

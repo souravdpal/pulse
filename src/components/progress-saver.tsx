@@ -64,7 +64,7 @@ export function ProgressSaver() {
       if (serverRecord && Date.parse(serverRecord.updatedAt) >= localTime) restore(serverRecord);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [authLoading, storageKey]);
+  }, [authLoading, storageKey, user?.id]);
 
   useEffect(() => {
     if (authLoading) return;

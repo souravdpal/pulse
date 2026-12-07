@@ -1,6 +1,9 @@
 export type Track = {
   id: string;
   ytId?: string;
+  audioUrl?: string;
+  audioMimeType?: string;
+  durationSec?: number;
   title: string;
   artist: string;
   album: string;

@@ -48,9 +48,11 @@ export function AccountDashboard({ name, email }: { name: string; email: string 
 
   useEffect(() => {
     requestVersion.current += 1;
-    setProfile(null);
-    setLoading(true);
-    setError("");
+    queueMicrotask(() => {
+      setProfile(null);
+      setLoading(true);
+      setError("");
+    });
     if (!authLoading) queueMicrotask(() => { void refresh(); });
   }, [refresh, user?.id, authLoading]);
 

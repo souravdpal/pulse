@@ -37,15 +37,17 @@ export function PlaylistExperience({ id }: { id: string }) {
   }, [id]);
   useEffect(() => {
     requestVersion.current += 1;
-    setPlaylist(null);
-    setTracks([]);
-    setLoading(true);
+    queueMicrotask(() => {
+      setPlaylist(null);
+      setTracks([]);
+      setLoading(true);
+    });
     if (authLoading) return;
     queueMicrotask(() => { void refresh(); });
     try {
       const key = `pulse:playlist-curation:${id}`;
       if (window.sessionStorage.getItem(key) === "personalized") {
-        setCurationNotice("AI was unavailable, so Pulse used your request and profile-ranked music to build this mix.");
+        queueMicrotask(() => setCurationNotice("AI was unavailable, so Pulse used your request and profile-ranked music to build this mix."));
         window.sessionStorage.removeItem(key);
       }
     } catch { /* The playlist remains usable when session storage is unavailable. */ }

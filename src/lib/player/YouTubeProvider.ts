@@ -1,4 +1,5 @@
 import type { PlaybackEvent, PlaybackListener, PlaybackProvider } from "./PlaybackProvider";
+import type { Track } from "@/lib/music";
 
 type YTState = { PLAYING: number; PAUSED: number; ENDED: number; BUFFERING: number; CUED: number };
 type YTPlayer = {
@@ -101,7 +102,9 @@ export class YouTubeProvider implements PlaybackProvider {
   }
 
   private emit(event: PlaybackEvent, value?: number | string) { this.listeners.get(event)?.forEach((listener) => listener(value)); }
-  load(videoId: string, options: { startSeconds?: number } = {}) {
+  load(track: Track, options: { startSeconds?: number } = {}) {
+    const videoId = track.ytId;
+    if (!videoId) { this.emit("error", "This track has no YouTube video ID."); return; }
     const startSeconds = Math.max(0, options.startSeconds ?? 0);
     this.queuedVideo = { videoId, startSeconds };
     if (this.ready && typeof this.player?.loadVideoById === "function") this.player.loadVideoById({ videoId, startSeconds });

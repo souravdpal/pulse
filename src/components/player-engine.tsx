@@ -2,20 +2,66 @@
 
 import { useEffect, useRef } from "react";
 import { getPlayerState, usePlayer, playerActions } from "@/lib/player/usePlayer";
-import { YouTubeProvider } from "@/lib/player/YouTubeProvider";
+import { HybridPlaybackProvider } from "@/lib/player/HybridPlaybackProvider";
 import type { PlaybackEvent } from "@/lib/player/PlaybackProvider";
 import { addListenedSeconds, getListenedSeconds, trackEvent } from "@/lib/tracking/tracker";
+import { resolveAudioSource } from "@/lib/audio/source";
 
-const events: PlaybackEvent[] = ["ready", "playing", "paused", "ended", "buffering", "error", "autoplayblocked"];
+const events: PlaybackEvent[] = ["ready", "playing", "paused", "ended", "buffering", "error", "autoplayblocked", "timeupdate"];
 
 export function PlayerEngine() {
   const mountRef = useRef<HTMLDivElement>(null);
-  const { status, dockVisible } = usePlayer();
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const { status, dockVisible, current: currentTrack, duration: trackDuration, position: trackPosition } = usePlayer();
   const activeTrack = useRef("");
   const lastTick = useRef(0);
   const lastProgress = useRef(0);
   const completed = useRef(false);
   const recentTracks = useRef<string[]>([]);
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    const session = navigator.mediaSession;
+    const track = currentTrack;
+    const resolved = track ? resolveAudioSource(track) : null;
+    if (!resolved || typeof MediaMetadata === "undefined") {
+      const session = navigator.mediaSession;
+      session.metadata = null;
+      session.playbackState = "none";
+      for (const action of ["play", "pause", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"] as MediaSessionAction[]) {
+        try { session.setActionHandler(action, null); } catch { /* Unsupported actions may not have handlers. */ }
+      }
+      try { session.setPositionState(); } catch { /* Supported browsers clear stale position state here. */ }
+      return;
+    }
+    const artwork = resolved.artwork ? [{ src: resolved.artwork, sizes: "512x512", type: "image/jpeg" }] : [];
+    session.metadata = new MediaMetadata({ title: resolved.title, artist: resolved.artist, album: resolved.album, artwork });
+    session.playbackState = status === "playing" ? "playing" : status === "paused" ? "paused" : "none";
+    try {
+      if (trackDuration > 0 && Number.isFinite(trackPosition)) {
+        session.setPositionState({ duration: trackDuration, playbackRate: 1, position: Math.min(trackPosition, trackDuration) });
+      }
+    } catch { /* Some WebViews expose Media Session without position state support. */ }
+  }, [currentTrack, trackDuration, trackPosition, status]);
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    const track = currentTrack;
+    if (!track || !resolveAudioSource(track)) return;
+    const session = navigator.mediaSession;
+    const actions: MediaSessionAction[] = ["play", "pause", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"];
+    const handlers: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
+      play: () => playerActions.play(),
+      pause: () => playerActions.pause(),
+      previoustrack: () => playerActions.previous(),
+      nexttrack: () => playerActions.next(),
+      seekto: (details) => { if (typeof details.seekTime === "number") playerActions.seek(details.seekTime); },
+      seekbackward: (details) => playerActions.seek(Math.max(0, getPlayerState().position - (details.seekOffset ?? 10))),
+      seekforward: (details) => playerActions.seek(Math.min(getPlayerState().duration, getPlayerState().position + (details.seekOffset ?? 10))),
+    };
+    for (const action of actions) {
+      try { session.setActionHandler(action, handlers[action] ?? null); } catch { /* The browser or WebView may not support every action. */ }
+    }
+    return () => { for (const action of actions) { try { session.setActionHandler(action, null); } catch { /* Unsupported action. */ } } };
+  }, [currentTrack]);
   useEffect(() => {
     const saved = window.localStorage.getItem("pulse:video-dock-visible");
     if (saved !== null) playerActions.setDockVisible(saved === "true");
@@ -26,15 +72,16 @@ export function PlayerEngine() {
   }, []);
   useEffect(() => {
     const mount = mountRef.current;
-    if (!mount) return;
-    const provider = new YouTubeProvider(mount);
+    const audio = audioRef.current;
+    if (!mount || !audio) return;
+    const provider = new HybridPlaybackProvider(mount, audio);
     playerActions.attach(provider);
     const unsubscribe = events.map((event) => provider.on(event, (value) => {
       if (event === "ready") playerActions.setVolume(getPlayerState().volume);
       else if (event === "playing") {
         if (!getPlayerState().current) return;
         playerActions.updateStatus("playing");
-        const trackId = getPlayerState().current?.ytId;
+        const trackId = getPlayerState().current?.ytId ?? getPlayerState().current?.id;
         if (trackId) {
           if (activeTrack.current !== trackId) {
             activeTrack.current = trackId;
@@ -51,12 +98,12 @@ export function PlayerEngine() {
       else if (event === "buffering") playerActions.updateStatus("buffering");
       else if (event === "error") {
         playerActions.updateStatus("error");
-        const trackId = getPlayerState().current?.ytId;
+        const trackId = getPlayerState().current?.ytId ?? getPlayerState().current?.id;
         if (trackId) trackEvent({ type: "playback_error", trackId });
       }
       else if (event === "autoplayblocked") playerActions.updateStatus("blocked");
       else if (event === "ended") {
-        const trackId = getPlayerState().current?.ytId;
+        const trackId = getPlayerState().current?.ytId ?? getPlayerState().current?.id;
         if (trackId && !completed.current) {
           completed.current = true;
           trackEvent({ type: "play_complete", trackId, listenedSec: getListenedSeconds(trackId), durationSec: provider.getDuration(), positionSec: provider.getDuration() });
@@ -72,7 +119,7 @@ export function PlayerEngine() {
         const position = provider.getPosition();
         const duration = provider.getDuration();
         playerActions.updateTime(position, duration);
-        const trackId = current.current?.ytId;
+        const trackId = current.current?.ytId ?? current.current?.id;
         const now = Date.now();
         const elapsed = lastTick.current ? Math.min((now - lastTick.current) / 1000, 2) : 0;
         lastTick.current = now;
@@ -100,5 +147,6 @@ export function PlayerEngine() {
   // Player is mounted once at the root shell; status updates are handled by the store.
   }, []);
   const dockHidden = !dockVisible || status === "idle";
-  return <div className={`youtube-player-dock ${dockVisible ? "" : "youtube-player-hidden"}`} aria-label={dockHidden ? undefined : "YouTube video player"} data-status={status} aria-hidden={dockHidden}><div ref={mountRef} /></div>;
+  const audioActive = Boolean(currentTrack && resolveAudioSource(currentTrack));
+  return <><audio ref={audioRef} className="audio-source-element" preload="metadata" aria-label="Pulse audio playback" /><div className={`youtube-player-dock ${dockVisible ? "" : "youtube-player-hidden"}`} aria-label={dockHidden || audioActive ? undefined : "YouTube video player"} data-status={status} aria-hidden={dockHidden || audioActive} style={audioActive ? { display: "none" } : undefined}><div ref={mountRef} /></div></>;
 }

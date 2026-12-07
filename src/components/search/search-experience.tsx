@@ -9,13 +9,26 @@ import { useSearchParams } from "next/navigation";
 import { PlaylistPicker } from "@/components/playlist-picker";
 import { HomeRecommendations } from "@/components/home-recommendations";
 
-type ResultTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number };
+type ResultTrack = { id: string; ytId: string; audioUrl?: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number };
 type Shelf = { id: string; title: string; items: ResultTrack[] };
 type SearchData = { tracks: ResultTrack[]; artists: { id: string; name: string }[]; related: Shelf[] };
 type SearchMode = "songs" | "mixes";
 
 function toTrack(result: ResultTrack, index: number): Track {
-  return { id: result.id, ytId: result.ytId, title: result.title, artist: result.artist, album: result.genre ?? "YouTube", duration: `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}`, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: highQualityArtwork(result.cover, result.ytId) };
+  return { id: result.id, ytId: result.ytId || undefined, audioUrl: result.audioUrl, title: result.title, artist: result.artist, album: result.genre ?? (result.audioUrl ? "Direct audio" : "YouTube"), duration: `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}`, durationSec: result.durationSec, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: highQualityArtwork(result.cover, result.ytId) };
+}
+
+function directAudioResult(value: string): ResultTrack | null {
+  try {
+    const url = new URL(value);
+    if (!(url.protocol === "https:" || url.protocol === "http:")) return null;
+    if (/(^|\.)youtube\.com$/i.test(url.hostname) || url.hostname === "youtu.be") return null;
+    const file = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? "Audio stream");
+    const title = file.replace(/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|webm|mp4)$/i, "") || "Audio stream";
+    let hash = 2166136261;
+    for (let index = 0; index < url.href.length; index += 1) hash = Math.imul(hash ^ url.href.charCodeAt(index), 16777619);
+    return { id: `audio-${(hash >>> 0).toString(36)}`, ytId: "", audioUrl: url.href, title, artist: "Direct audio URL", durationSec: 0, cover: "", genre: "Direct audio", reason: "Authorized URL audio" };
+  } catch { return null; }
 }
 
 export function SearchExperience() {
@@ -35,6 +48,8 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
   useEffect(() => {
     const term = query.trim();
     if (term.length < 2) return;
+    const directAudio = directAudioResult(term);
+    if (directAudio) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(async () => {
       setLoading(true);
@@ -58,20 +73,24 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
   }, [query, mode]);
 
   const play = (result: ResultTrack, index: number, items: ResultTrack[]) => {
-    trackEvent({ type: "search_click", trackId: result.ytId, query, resultRank: result.rank ?? index });
+    if (result.ytId) trackEvent({ type: "search_click", trackId: result.ytId, query, resultRank: result.rank ?? index });
     const queue = items.map(toTrack);
     playerActions.playTrack(toTrack(result, index), queue, index);
   };
+  const directAudio = directAudioResult(query.trim());
+  const results = directAudio ? { tracks: [directAudio], artists: [], related: [] } : data;
+  const showingDirectAudio = Boolean(directAudio);
 
   return <>
     <form className="large-search" role="search" onSubmit={(event) => { event.preventDefault(); document.getElementById("search-results")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span aria-hidden="true">⌕</span><input aria-label="Search music" placeholder="Try “late night drives”" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="submit" aria-label="Submit search">Search</button></form>
     {query.trim().length < 2 ? <><div className="section-heading search-heading"><div><div className="eyebrow muted">START WITH A FEELING</div><h2>Browse by mood</h2></div></div><div className="mood-grid">{moods.map((mood) => <button onClick={() => setQuery(mood.query)} className={`mood-card ${mood.tone}`} key={mood.name}><span className="mood-icon">{mood.icon}</span><strong>{mood.name}</strong><span>{mood.detail}</span><span className="mood-arrow">↗</span></button>)}</div><div className="search-footnote"><span>✳</span> Your next favorite is closer than you think.</div><HomeRecommendations mode="discovery" /></> : <section className="search-results" aria-live="polite" id="search-results">
       <div className="search-tabs" role="tablist" aria-label="Search result type"><button role="tab" aria-selected={mode === "songs"} className={mode === "songs" ? "selected" : ""} onClick={() => setMode("songs")} type="button">Songs</button><button role="tab" aria-selected={mode === "mixes"} className={mode === "mixes" ? "selected" : ""} onClick={() => setMode("mixes")} type="button">Mixes &amp; videos</button></div>
-      <div className="section-heading search-heading"><div><div className="eyebrow muted">YOUR SEARCH</div><h2>{loading ? "Finding your frequency…" : `Results for “${query.trim()}”`}</h2></div></div>
-      {error && <p className="search-message" role="alert">{error}</p>}
-      {!loading && !error && data?.tracks.length === 0 && <p className="search-message">No songs found. Try another spelling or artist.</p>}
-      <div className="track-list">{data?.tracks.map((result, index) => <div className="track-row search-track" key={result.ytId}><span className="track-index">{String(result.rank ?? index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(result.cover, result.ytId)})` }} /><span className="track-info"><strong>{result.title}</strong><span>{result.artist}{result.reason ? ` · ${result.reason}` : ""}{typeof result.score === "number" ? ` · ${Math.round(result.score)}% match` : ""}</span></span><span className="track-duration">{result.durationSec ? `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}` : "—"}</span><PlaylistPicker compact ytId={result.ytId} /><button className="search-play" aria-label={`Play ${result.title}`} onClick={() => play(result, index, data?.tracks ?? [])}>▶</button></div>)}</div>
-      {data?.related.map((shelf) => <div className="related-search" key={shelf.id}><div className="section-heading"><div><div className="eyebrow muted">A SMALL MUSICAL DETOUR</div><h2>{shelf.title}</h2></div></div><div className="related-grid">{shelf.items.map((result, index) => <button className="related-card" key={result.ytId} onClick={() => play(result, index, shelf.items)}><span style={{ backgroundImage: `url(${result.cover})` }} /><strong>{result.title}</strong><small>{result.artist}</small><em>{result.reason}</em></button>)}</div></div>)}
+      <div className="section-heading search-heading"><div><div className="eyebrow muted">YOUR SEARCH</div><h2>{!showingDirectAudio && loading ? "Finding your frequency…" : `Results for “${query.trim()}”`}</h2></div></div>
+      {!showingDirectAudio && error && <p className="search-message" role="alert">{error}</p>}
+      {!showingDirectAudio && !loading && !error && results?.tracks.length === 0 && <p className="search-message">No songs found. Try another spelling or artist.</p>}
+      {showingDirectAudio && <p className="search-message" role="status">Direct audio plays in the background when your browser or APK supports background media.</p>}
+      <div className="track-list">{results?.tracks.map((result, index) => <div className="track-row search-track" key={result.ytId || result.id}><span className="track-index">{String(result.rank ?? index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(result.cover, result.ytId)})` }} /><span className="track-info"><strong>{result.title}</strong><span>{result.artist}{result.reason ? ` · ${result.reason}` : ""}{typeof result.score === "number" ? ` · ${Math.round(result.score)}% match` : ""}</span></span><span className="track-duration">{result.durationSec ? `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}` : "—"}</span>{result.ytId && <PlaylistPicker compact ytId={result.ytId} />}<button className="search-play" aria-label={`Play ${result.title}`} onClick={() => play(result, index, results?.tracks ?? [])}>▶</button></div>)}</div>
+      {results?.related.map((shelf) => <div className="related-search" key={shelf.id}><div className="section-heading"><div><div className="eyebrow muted">A SMALL MUSICAL DETOUR</div><h2>{shelf.title}</h2></div></div><div className="related-grid">{shelf.items.map((result, index) => <button className="related-card" key={result.ytId} onClick={() => play(result, index, shelf.items)}><span style={{ backgroundImage: `url(${result.cover})` }} /><strong>{result.title}</strong><small>{result.artist}</small><em>{result.reason}</em></button>)}</div></div>)}
     </section>}
   </>;
 }

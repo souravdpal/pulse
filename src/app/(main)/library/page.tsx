@@ -30,9 +30,12 @@ export default function LibraryPage() {
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setData(null);
-    setError("");
+    queueMicrotask(() => {
+      if (!active) return;
+      setLoading(true);
+      setData(null);
+      setError("");
+    });
     if (authLoading) return () => { active = false; };
     void fetch("/api/library", { cache: "no-store" }).then(async (response) => {
       const body = await response.json();

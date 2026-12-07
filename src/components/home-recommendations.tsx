@@ -63,9 +63,12 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
   const [message, setMessage] = useState("");
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setFeed({ shelves: [], recent: [], liked: [] });
-    setMessage("");
+    queueMicrotask(() => {
+      if (!active) return;
+      setLoading(true);
+      setFeed({ shelves: [], recent: [], liked: [] });
+      setMessage("");
+    });
     if (authLoading) return () => { active = false; };
     const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
     if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));

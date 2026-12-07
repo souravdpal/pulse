@@ -126,7 +126,7 @@ export async function GET(request: Request) {
         }
     }
     const youtubeArtists = fresh.map((track) => ({ name: track.artist, artistId: track.channelId || undefined, image: track.image }));
-    const appleArtists = apple.map((item) => ({ name: item.artistName }));
+    const appleArtists: { name: string; artistId?: string; image?: string }[] = apple.map((item) => ({ name: item.artistName }));
     const artistMap = new Map<string, { id: string; artistId?: string; name: string; image?: string }>();
     for (const artist of [...appleArtists, ...youtubeArtists]) {
       const key = normalizeSearch(artist.name);

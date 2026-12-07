@@ -103,7 +103,7 @@ export async function searchAppleMusic(query: string): Promise<AppleMatch[]> {
   } catch { return []; }
 }
 
-export function rankWithApple(query: string, tracks: Array<{ title: string; artist: string; score: number }>, apple: AppleMatch[]) {
+export function rankWithApple<T extends { title: string; artist: string; score: number; genre?: string | null }>(query: string, tracks: T[], apple: AppleMatch[]) {
   const bestAppleArtistScore = new Map<string, number>();
   for (const result of apple) {
     const score = similarity(query, result.artistName);

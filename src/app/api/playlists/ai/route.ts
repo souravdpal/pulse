@@ -30,20 +30,33 @@ export async function POST(request: Request) {
     const sql = db();
     const [settings] = await sql`SELECT show_explicit FROM user_settings WHERE user_id=${userId}::uuid`;
     const queries = playlistSearchQueries(parsed.data.prompt, requestedArtist);
-    const searches = await Promise.allSettled(queries.map((query) => searchYouTubeMusic(query, 40, { showExplicit: settings?.show_explicit === true })));
     const seenVideos = new Set<string>();
-    const discovered = searches.flatMap((result) => result.status === "fulfilled" ? result.value : [])
-      .filter((track) => /^[A-Za-z0-9_-]{11}$/.test(track.ytId)
-        && track.durationSec >= 45 && track.durationSec < 600
-        && !/\b(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode)\b/i.test(track.title)
-        && (settings?.show_explicit === true || !track.explicit)
-        && !seenVideos.has(track.ytId) && Boolean(seenVideos.add(track.ytId)));
-    const distinctArtists = new Set(discovered.map((track) => track.artist.trim().toLowerCase()).filter(Boolean));
+    const discovered: Awaited<ReturnType<typeof searchYouTubeMusic>> = [];
+    const collect = async (batch: string[]) => {
+      const searches = await Promise.allSettled(batch.map((query) => searchYouTubeMusic(query, 40, { showExplicit: settings?.show_explicit === true })));
+      for (const result of searches) {
+        if (result.status !== "fulfilled") continue;
+        for (const track of result.value) {
+          if (seenVideos.has(track.ytId)
+            || !/^[A-Za-z0-9_-]{11}$/.test(track.ytId)
+            || track.durationSec < 45 || track.durationSec >= 600
+            || /\b(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode)\b/i.test(track.title)
+            || (settings?.show_explicit !== true && track.explicit)) continue;
+          seenVideos.add(track.ytId);
+          discovered.push(track);
+        }
+      }
+    };
+    await collect(queries.slice(0, 3));
+    const artistCount = () => new Set(discovered.map((track) => track.artist.trim().toLowerCase()).filter(Boolean)).size;
+    if ((discovered.length < parsed.data.count || artistCount() < 4) && queries.length > 3) {
+      await collect(queries.slice(3));
+    }
     const containsRequestedArtist = !requestedArtist || discovered.some((track) => track.artist.toLowerCase().includes(requestedArtist.search));
-    if (discovered.length < Math.min(8, parsed.data.count) || distinctArtists.size < 4 || !containsRequestedArtist) {
+    if (discovered.length < 4 || !containsRequestedArtist) {
       const message = !containsRequestedArtist && requestedArtist
         ? `Music search did not return playable ${requestedArtist.name} tracks. Try searching for the artist first, then make the playlist again.`
-        : "Music search did not return enough playable songs from different artists. Try a more specific mood or artist prompt.";
+        : "Music search didn’t find enough playable songs for that prompt. Try a broader style, language, or artist.";
       return NextResponse.json({ error: { code: "NOT_ENOUGH_SEARCH_RESULTS", message } }, { status: 409 });
     }
 
@@ -86,7 +99,7 @@ export async function POST(request: Request) {
       genre: typeof row.genre === "string" ? row.genre : null,
       score: searchScore.get(String(row.ytId)) ?? 0,
     }));
-    if (candidates.length < Math.min(8, parsed.data.count)) {
+    if (candidates.length < 4) {
       return NextResponse.json({ error: { code: "SEARCH_RESULTS_UNAVAILABLE", message: "Fresh search results could not be saved. Try again in a moment." } }, { status: 503 });
     }
 
@@ -118,9 +131,11 @@ export async function POST(request: Request) {
     if (!playlist || playlist.trackCount < 4) {
       return NextResponse.json({ error: { code: "PLAYLIST_SAVE_FAILED", message: "The AI mix could not be saved with enough playable songs." } }, { status: 503 });
     }
-    const curationMessage = mix.curation === "search-fallback"
-      ? "AI was unavailable, so Pulse used fresh music searches and balanced the tracks across artists."
-      : null;
+    const curationMessage = discovered.length < parsed.data.count
+      ? `Music search found ${discovered.length} playable tracks, so this mix is shorter than the ${parsed.data.count} you requested.`
+      : mix.curation === "search-fallback"
+        ? "AI was unavailable, so Pulse used fresh music searches and balanced the tracks across artists."
+        : null;
     return NextResponse.json({ playlist, description: mix.description, curation: mix.curation, curationMessage }, { status: 201 });
   } catch (error) {
     console.error("AI playlist creation failed:", error instanceof Error ? error.message : "database error");

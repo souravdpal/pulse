@@ -1,11 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { trackEvent } from "@/lib/tracking/tracker";
 
 export function RecommendationFeedback({ ytId, title, onHide }: { ytId: string; title: string; onHide?: () => void }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 2200);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   function choose(kind: "hide" | "less") {
     if (kind === "hide") {
       try {

@@ -391,3 +391,28 @@ body{background:radial-gradient(ellipse at 78% -20%,#443743 0,transparent 39%),r
 .queue-item>span>a{display:block;margin-top:3px;color:var(--muted)}
 .library-track-row{cursor:default}
 .library-track-row .artist-track-copy{grid-column:3}
+
+/* Recommendation shelves stay compact like a listening queue instead of
+   expanding into tall poster grids. */
+.recommendation-shelf .recommend-grid{display:flex;gap:13px;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x mandatory;padding:2px 2px 12px;scrollbar-width:none}
+.recommendation-shelf .recommend-grid::-webkit-scrollbar{display:none}
+.recommendation-shelf .recommend-card{flex:0 0 clamp(158px,16.5vw,192px);max-width:192px;padding:8px 8px 32px;border-radius:13px;scroll-snap-align:start;background:linear-gradient(150deg,#242428,#1a1a1e 75%);border-color:#ffffff10;box-shadow:0 8px 24px #0002}
+.recommendation-shelf .recommend-card:hover{transform:translateY(-2px);border-color:#d5e5a544;background:linear-gradient(150deg,#2b2a30,#1b1b20 75%);box-shadow:0 14px 28px #0004}
+.recommendation-shelf .recommend-cover{aspect-ratio:1;margin-bottom:9px;border-radius:9px;box-shadow:none}
+.recommendation-shelf .recommend-play strong{font-size:11px}
+.recommendation-shelf .recommend-artist{margin-top:4px;font-size:9px}
+.recommendation-shelf .recommend-card em{font-size:8px;margin-top:6px}
+.recommendation-shelf .recommendation-feedback{right:6px;bottom:4px}
+.feedback-status{animation:feedback-toast-in .16s ease-out}
+@keyframes feedback-toast-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:760px){
+  .recommendation-shelf .recommend-grid{gap:10px;margin-inline:-15px;padding-inline:15px}
+  .recommendation-shelf .recommend-card{flex-basis:43vw;max-width:190px;padding:8px 8px 32px}
+  .recommendation-shelf .recommend-play strong{font-size:10px}
+  .recommendation-shelf .recommend-artist{font-size:9px}
+}
+.ai-playlist-error{display:grid;gap:4px;margin:0;padding:10px 12px;border:1px solid #d5856533;border-radius:9px;background:#a3422414;color:#f3c0ae;font-size:10px;line-height:1.45}
+.ai-playlist-error>span{color:#fff1eb;font-size:11px;font-weight:650}
+.ai-playlist-error p{margin:0}
+.ai-playlist-error button{justify-self:start;margin-top:3px;padding:0;border:0;background:none;color:#e4eabf;font-size:10px;text-decoration:underline;text-underline-offset:3px}
+.ai-playlist-error button:hover{color:#fff}

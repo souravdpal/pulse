@@ -16,12 +16,23 @@ export function playlistSearchQueries(prompt: string, artist: RequestedArtist | 
     `artists similar to ${artist.name} songs`,
     `${artist.name} fans also like songs`,
   ];
-  const cleaned = prompt.toLowerCase()
+  const normalizedPrompt = prompt.toLowerCase()
     .replace(/\b(make|create|build|generate|find)\b/g, " ")
     .replace(/\b(me|my|a|an|the|playlist|mix|of|his|her|their|music|songs|song|tracks|track|for|please)\b/g, " ")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const topic = cleaned || "popular music";
-  return [...new Set([`${topic} songs`, `${topic} similar artists songs`, `${topic} music mix`])];
+  const topic = normalizedPrompt || "popular music";
+  const languageOrStyle = normalizedPrompt.match(/\b(hindi|punjabi|tamil|telugu|bengali|marathi|malayalam|kannada|urdu|indian|indie|rock|pop|jazz|soul|hip hop|rap|bollywood|classical|lofi|lo fi|ambient|acoustic|metal|country|electronic|r&b)\b/)?.[0];
+  const broadStyle = languageOrStyle?.replace("lo fi", "lofi");
+  const broadQueries = broadStyle ? [
+    `${broadStyle} road trip songs`,
+    `best ${broadStyle} songs`,
+    `${broadStyle} hits`,
+  ] : [
+    `${topic} playlist songs`,
+    `${topic} popular songs`,
+    `songs for ${topic}`,
+  ];
+  return [...new Set([`${prompt.trim()} songs`, `${topic} songs`, `${topic} similar artists`, ...broadQueries])];
 }
 
 /** Keep playlist selections varied by artist while retaining the search/model order. */
@@ -57,5 +68,8 @@ export function diversifyPlaylistSelection(
   addUpTo(2, ordered);
   addUpTo(2, candidates);
   addUpTo(3, candidates);
+  // If search only finds a small artist pool, use those playable tracks rather
+  // than turning a useful short mix into a hard failure.
+  addUpTo(count, candidates);
   return result.map((candidate) => candidate.id);
 }

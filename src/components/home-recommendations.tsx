@@ -55,7 +55,7 @@ function RecommendedPlaylistCard({ shelf }: { shelf: Shelf }) {
 
 function RecommendationShelf({ shelf }: { shelf: Shelf }) {
   const queue = shelf.items.map(asTrack);
-  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "discover" ? "A STARTING POINT" : "YOUR LISTENING, YOUR MIX"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <article className="recommend-card" key={`${shelf.id}-${item.ytId}`}><button className="recommend-play" aria-label={`Play ${item.title}`} onClick={() => { try { const key = "pulse:hidden-recommendations"; const old = JSON.parse(localStorage.getItem(key) ?? "[]"); localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500))); } catch { /* The current page still filters the played track. */ } playerActions.playTrack(queue[index], queue, index); window.dispatchEvent(new CustomEvent("pulse:recommendation-played", { detail: item.ytId })); }}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong></button><Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link><em>{item.reason ?? "From your listening"}</em><RecommendationFeedback ytId={item.ytId} title={item.title} /></article>)}</div></section>;
+  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "discover" ? "A STARTING POINT" : "YOUR LISTENING, YOUR MIX"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <article className="recommend-card" key={`${shelf.id}-${item.ytId}`}><button className="recommend-play" aria-label={`Play ${item.title}`} onClick={() => { try { const key = "pulse:hidden-recommendations"; const old = JSON.parse(localStorage.getItem(key) ?? "[]"); localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500))); } catch { /* The current page still filters the played track. */ } playerActions.playTrack(queue[index], queue, index); window.dispatchEvent(new CustomEvent("pulse:recommendation-played", { detail: item.ytId })); }}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong></button><Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link><em>{item.reason ?? "From your listening"}</em>{shelf.id !== "recent" && shelf.id !== "liked" && <RecommendationFeedback ytId={item.ytId} title={item.title} />}</article>)}</div></section>;
 }
 
 export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discovery" }) {
@@ -79,7 +79,7 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
       if (!force && Date.now() - lastRefreshAt < 60_000) return;
       lastRefreshAt = Date.now();
       const version = ++requestId.current;
-      const requests = [fetch(`/api/recommend?mode=home&fresh=${Date.now()}`, { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
+      const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
       if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
       void Promise.allSettled(requests).then((results) => {
         if (!active || version !== requestId.current) return;
@@ -93,7 +93,7 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
     refresh(true);
     const interval = window.setInterval(() => refresh(true), 5 * 60_000);
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
-    const onListeningUpdated = () => refresh();
+    const onListeningUpdated = () => refresh(true);
     const hidePlayed = (event: Event) => {
       const ytId = (event as CustomEvent<string>).detail;
       if (ytId) setFeed((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => item.ytId !== ytId) })) }));

@@ -36,6 +36,13 @@ function inferGenre(query: string): string | null {
 }
 
 function apiBaseUrl() {
+  // VERCEL_URL can point at a protected preview deployment. Server-to-server
+  // requests to that hostname may receive Vercel's HTML login page instead of
+  // the Python function response. Prefer the project production alias when it
+  // is available; local Vercel development still uses VERCEL_URL.
+  if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
   if (process.env.PYTHON_API_BASE_URL) return process.env.PYTHON_API_BASE_URL;
   return "http://127.0.0.1:3001";
@@ -50,6 +57,10 @@ export async function searchYouTubeMusic(query: string, limit = 20, options: { t
   endpoint.searchParams.set("explicit", options.showExplicit ? "1" : "0");
   const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error(`YouTube Music search failed with status ${response.status}.`);
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    throw new Error(`YouTube Music search returned ${contentType || "an unexpected response"} instead of JSON.`);
+  }
   const result = await response.json() as unknown;
   if (!Array.isArray(result)) throw new Error("YouTube Music returned an invalid result list.");
   const genre = inferGenre(query);

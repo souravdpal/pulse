@@ -26,8 +26,8 @@ export function AiPlaylistStudio({ compact = false }: { compact?: boolean }) {
       });
       const data = await response.json();
       if (!response.ok || !data?.playlist?.id) throw new Error(data?.error?.message ?? "Your playlist could not be created.");
-      if (data.curation === "personalized") {
-        try { window.sessionStorage.setItem(`pulse:playlist-curation:${data.playlist.id}`, "personalized"); } catch { /* Optional one-time notice. */ }
+      if (data.curationMessage) {
+        try { window.sessionStorage.setItem(`pulse:playlist-curation:${data.playlist.id}`, data.curationMessage); } catch { /* Optional one-time notice. */ }
       }
       notifyPlaylistsChanged();
       router.push(`/playlist/${encodeURIComponent(data.playlist.id)}`);

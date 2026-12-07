@@ -32,7 +32,7 @@ class handler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(502, {"error": {"code": "MUSIC_SEARCH_UNAVAILABLE", "message": "YouTube Music search is temporarily unavailable."}})
             return
-        self._send_json(200, results, cache="private, max-age=30")
+        self._send_json(200, results, cache="no-store")
 
     def _send_json(self, status: int, payload: object, cache: str = "no-store") -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

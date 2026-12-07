@@ -11,7 +11,7 @@ import { HomeRecommendations } from "@/components/home-recommendations";
 
 type ResultTrack = { id: string; ytId: string; audioUrl?: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number };
 type Shelf = { id: string; title: string; items: ResultTrack[] };
-type SearchData = { tracks: ResultTrack[]; artists: { id: string; name: string }[]; related: Shelf[] };
+type SearchData = { tracks: ResultTrack[]; artists: { id: string; name: string }[]; related: Shelf[]; notice?: string };
 type SearchMode = "songs" | "mixes";
 
 function toTrack(result: ResultTrack, index: number): Track {
@@ -87,6 +87,7 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
       <div className="search-tabs" role="tablist" aria-label="Search result type"><button role="tab" aria-selected={mode === "songs"} className={mode === "songs" ? "selected" : ""} onClick={() => setMode("songs")} type="button">Songs</button><button role="tab" aria-selected={mode === "mixes"} className={mode === "mixes" ? "selected" : ""} onClick={() => setMode("mixes")} type="button">Mixes &amp; videos</button></div>
       <div className="section-heading search-heading"><div><div className="eyebrow muted">YOUR SEARCH</div><h2>{!showingDirectAudio && loading ? "Finding your frequency…" : `Results for “${query.trim()}”`}</h2></div></div>
       {!showingDirectAudio && error && <p className="search-message" role="alert">{error}</p>}
+      {!showingDirectAudio && results?.notice && <p className="search-message" role="status">{results.notice}</p>}
       {!showingDirectAudio && !loading && !error && results?.tracks.length === 0 && <p className="search-message">No songs found. Try another spelling or artist.</p>}
       {showingDirectAudio && <p className="search-message" role="status">Direct audio plays in the background when your browser or APK supports background media.</p>}
       <div className="track-list">{results?.tracks.map((result, index) => <div className="track-row search-track" key={result.ytId || result.id}><span className="track-index">{String(result.rank ?? index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(result.cover, result.ytId)})` }} /><span className="track-info"><strong>{result.title}</strong><span>{result.artist}{result.reason ? ` · ${result.reason}` : ""}{typeof result.score === "number" ? ` · ${Math.round(result.score)}% match` : ""}</span></span><span className="track-duration">{result.durationSec ? `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}` : "—"}</span>{result.ytId && <PlaylistPicker compact ytId={result.ytId} />}<button className="search-play" aria-label={`Play ${result.title}`} onClick={() => play(result, index, results?.tracks ?? [])}>▶</button></div>)}</div>

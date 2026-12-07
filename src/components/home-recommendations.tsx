@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { playerActions } from "@/lib/player/usePlayer";
 import { highQualityArtwork, type Track } from "@/lib/music";
 import { useAuthSession } from "@/components/auth-session-provider";
@@ -61,8 +61,10 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
   const [feed, setFeed] = useState<FeedData>({ shelves: [], recent: [], liked: [] });
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const requestId = useRef(0);
   useEffect(() => {
     let active = true;
+    let lastRefreshAt = 0;
     queueMicrotask(() => {
       if (!active) return;
       setLoading(true);
@@ -70,17 +72,29 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
       setMessage("");
     });
     if (authLoading) return () => { active = false; };
-    const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
-    if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
-    void Promise.allSettled(requests).then((results) => {
-      if (!active) return;
-      const recommendations = results[0];
-      if (recommendations.status === "fulfilled") setFeed((current) => ({ ...current, shelves: recommendations.value.shelves ?? [] }));
-      else setMessage(recommendations.reason instanceof Error ? recommendations.reason.message : "Recommendations are warming up.");
-      const library = results[1];
-      if (library?.status === "fulfilled") setFeed((current) => ({ ...current, recent: (library.value.recent ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })), liked: (library.value.liked ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })) }));
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const refresh = (force = false) => {
+      if (document.visibilityState === "hidden") return;
+      if (!force && Date.now() - lastRefreshAt < 60_000) return;
+      lastRefreshAt = Date.now();
+      const version = ++requestId.current;
+      const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
+      if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
+      void Promise.allSettled(requests).then((results) => {
+        if (!active || version !== requestId.current) return;
+        const recommendations = results[0];
+        if (recommendations.status === "fulfilled") { setFeed((current) => ({ ...current, shelves: recommendations.value.shelves ?? [] })); setMessage(""); }
+        else setMessage(recommendations.reason instanceof Error ? recommendations.reason.message : "Recommendations are warming up.");
+        const library = results[1];
+        if (library?.status === "fulfilled") setFeed((current) => ({ ...current, recent: (library.value.recent ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })), liked: (library.value.liked ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })) }));
+      }).finally(() => { if (active && version === requestId.current) setLoading(false); });
+    };
+    refresh(true);
+    const interval = window.setInterval(() => refresh(true), 5 * 60_000);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    const onListeningUpdated = () => refresh();
+    window.addEventListener("pulse:listening-updated", onListeningUpdated);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { active = false; window.clearInterval(interval); window.removeEventListener("pulse:listening-updated", onListeningUpdated); document.removeEventListener("visibilitychange", onVisible); };
   }, [mode, user?.id, authLoading]);
 
   if (loading) return <div className="feed-loading" role="status"><div /><div /><div /></div>;

@@ -173,10 +173,10 @@ export async function nameMix(input: { artists: string[]; genres: string[]; trac
   }
 }
 
-export async function generatePlaylistMix(input: { prompt: string; count: number; candidates: PlaylistCandidate[] }) {
+export async function generatePlaylistMix(input: { prompt: string; count: number; candidates: PlaylistCandidate[]; requestedArtist?: string }) {
   if (input.candidates.length < 4) return null;
   const candidates = input.candidates.slice(0, 100);
-  const instructions = "Create a music playlist matching the listener's request. Select only track IDs from available_tracks; never invent, modify, or repeat IDs. Prefer a coherent mood while balancing familiar and varied artists. Return a short original playlist name and one concise description grounded in these tracks. Return only valid JSON with name, description, and track_ids.";
+  const instructions = "Create a music playlist matching the listener's request from these fresh music search results. Select only track IDs from available_tracks; never invent, modify, or repeat IDs. Build a coherent mix across related artists, include the named artist when present, and use no more than two tracks per artist until the available artists are exhausted. Return a short original playlist name and one concise description grounded in these tracks. Return only valid JSON with name, description, and track_ids.";
   const inputValue = { prompt: input.prompt, requested_tracks: input.count, available_tracks: candidates.map(({ id, title, artist, genre }) => ({ id, title, artist, genre })) };
   const allowed = new Set(candidates.map((candidate) => candidate.id));
   const parseSelection = (value: unknown) => {
@@ -187,7 +187,12 @@ export async function generatePlaylistMix(input: { prompt: string; count: number
     const trackIds = Array.isArray(parsed.track_ids)
       ? [...new Set(parsed.track_ids.filter((id): id is string => typeof id === "string" && allowed.has(id)))].slice(0, input.count)
       : [];
-    return name.length >= 2 && description && trackIds.length >= 4 ? { name, description, trackIds, curation: "ai" as const } : null;
+    return name.length >= 2 && description && trackIds.length >= 4 ? {
+      name: input.requestedArtist ? `${input.requestedArtist} & Friends` : name,
+      description: input.requestedArtist ? `Freshly searched songs from ${input.requestedArtist} and related artists.` : description,
+      trackIds,
+      curation: "ai" as const,
+    } : null;
   };
   if (isAiConfigured()) {
     const gatewayResponse = await withNeonGatewayJson(inputValue, instructions, 3_000);
@@ -211,8 +216,8 @@ export async function generatePlaylistMix(input: { prompt: string; count: number
     if (selection) return selection;
   }
 
-  // Keep playlist creation useful when model credentials, access, or credits are unavailable.
-  // Candidates have already been selected using only this user's listening profile.
+  // Keep playlist creation useful when model credentials or credits are unavailable.
+  // Candidates are from fresh music searches and the result is diversified after selection.
   const words = input.prompt.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
   const stop = new Set(["make", "me", "a", "an", "the", "for", "with", "some", "playlist", "songs", "song", "music", "my", "to", "of", "and", "in", "on"]);
   const tokens = [...new Set(words.filter((word) => word.length > 2 && !stop.has(word)))];
@@ -235,11 +240,13 @@ export async function generatePlaylistMix(input: { prompt: string; count: number
       if (chosen.length >= Math.min(input.count, candidates.length)) break;
     }
   }
-  const name = input.prompt.trim().replace(/[.!?]+$/g, "").replace(/\s+/g, " ").slice(0, 54);
+  const name = input.requestedArtist ? `${input.requestedArtist} & Friends` : input.prompt.trim().replace(/[.!?]+$/g, "").replace(/\s+/g, " ").slice(0, 54);
   return {
     name: name.length >= 2 ? name[0].toUpperCase() + name.slice(1) : "Your personal mix",
-    description: "Picked from your request and your personal music profile.",
+    description: input.requestedArtist
+      ? `Freshly searched songs from ${input.requestedArtist} and related artists.`
+      : "Built from fresh music searches and balanced across artists.",
     trackIds: chosen.slice(0, input.count).map(({ candidate }) => candidate.id),
-    curation: "personalized" as const,
+    curation: "search-fallback" as const,
   };
 }

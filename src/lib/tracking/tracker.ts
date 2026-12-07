@@ -61,6 +61,7 @@ export async function flushEvents(beacon = false) {
   try {
     const response = await fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: beacon });
     if (!response.ok) queue.unshift(...batch);
+    else window.dispatchEvent(new Event("pulse:listening-updated"));
   } catch { queue.unshift(...batch); }
 }
 

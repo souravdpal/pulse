@@ -4,6 +4,8 @@ import { connection } from "next/server";
 import { db } from "@/lib/db";
 import { getAnonymousUser } from "@/lib/anonymous-user";
 import { generatePlaylistMix } from "@/lib/gemini";
+import { diversifyPlaylistSelection, playlistSearchQueries, requestedArtistFromPrompt } from "@/lib/playlists/prompt";
+import { searchYouTubeMusic } from "@/lib/youtube";
 
 const requestSchema = z.object({
   prompt: z.string().trim().min(8).max(240),
@@ -24,37 +26,74 @@ export async function POST(request: Request) {
 
   try {
     const { id: userId } = await getAnonymousUser();
+    const requestedArtist = requestedArtistFromPrompt(parsed.data.prompt);
     const sql = db();
     const [settings] = await sql`SELECT show_explicit FROM user_settings WHERE user_id=${userId}::uuid`;
-    const candidateRows = await sql`
-      SELECT t.id::text AS id, t.title, COALESCE(a.name, 'Unknown artist') AS artist, t.genre, (
-          COALESCE(stats.score, 0) * 4 +
-          COALESCE(artist_aff.score, 0) * 12 +
-          COALESCE(genre_aff.score, 0) * 10 +
-          LN(COALESCE(t.view_count, 0)::double precision + 1)
-        )::real AS score
-      FROM tracks t
-      LEFT JOIN artists a ON a.id=t.artist_id
-      LEFT JOIN user_track_stats stats ON stats.track_id=t.id AND stats.user_id=${userId}::uuid
-      LEFT JOIN user_artist_affinity artist_aff ON artist_aff.artist_id=t.artist_id AND artist_aff.user_id=${userId}::uuid
-      LEFT JOIN user_genre_affinity genre_aff ON lower(genre_aff.genre)=lower(t.genre) AND genre_aff.user_id=${userId}::uuid
-      WHERE t.is_playable=true AND t.duration_sec BETWEEN 45 AND 599
-        AND t.title !~* '(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode)'
-        AND (${settings?.show_explicit === true} OR t.is_explicit=false)
-      ORDER BY score DESC, COALESCE(stats.last_played, t.created_at) DESC, t.view_count DESC NULLS LAST
-      LIMIT 100
-    `;
-    const candidates = candidateRows.map((row) => ({
-      id: String(row.id),
-      title: String(row.title),
-      artist: String(row.artist),
-      genre: typeof row.genre === "string" ? row.genre : null,
-      score: Number(row.score),
-    }));
-    if (candidates.length < 4) return NextResponse.json({ error: { code: "NOT_ENOUGH_TRACKS", message: "Play or search for a few songs first so Pulse has music to build with." } }, { status: 409 });
+    const queries = playlistSearchQueries(parsed.data.prompt, requestedArtist);
+    const searches = await Promise.allSettled(queries.map((query) => searchYouTubeMusic(query, 40, { showExplicit: settings?.show_explicit === true })));
+    const seenVideos = new Set<string>();
+    const discovered = searches.flatMap((result) => result.status === "fulfilled" ? result.value : [])
+      .filter((track) => /^[A-Za-z0-9_-]{11}$/.test(track.ytId)
+        && track.durationSec >= 45 && track.durationSec < 600
+        && !/\b(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode)\b/i.test(track.title)
+        && (settings?.show_explicit === true || !track.explicit)
+        && !seenVideos.has(track.ytId) && Boolean(seenVideos.add(track.ytId)));
+    const distinctArtists = new Set(discovered.map((track) => track.artist.trim().toLowerCase()).filter(Boolean));
+    const containsRequestedArtist = !requestedArtist || discovered.some((track) => track.artist.toLowerCase().includes(requestedArtist.search));
+    if (discovered.length < Math.min(8, parsed.data.count) || distinctArtists.size < 4 || !containsRequestedArtist) {
+      const message = !containsRequestedArtist && requestedArtist
+        ? `Music search did not return playable ${requestedArtist.name} tracks. Try searching for the artist first, then make the playlist again.`
+        : "Music search did not return enough playable songs from different artists. Try a more specific mood or artist prompt.";
+      return NextResponse.json({ error: { code: "NOT_ENOUGH_SEARCH_RESULTS", message } }, { status: 409 });
+    }
 
-    const mix = await generatePlaylistMix({ prompt: parsed.data.prompt, count: parsed.data.count, candidates });
+    const searchOrder = discovered.map((track) => track.ytId);
+    const input = JSON.stringify(discovered.map((track) => ({
+      yt_video_id: track.ytId, title: track.title, artist_name: track.artist, channel_id: track.channelId,
+      duration_sec: track.durationSec, thumbnail_url: track.image, genre: track.genre, view_count: track.viewCount,
+      is_explicit: track.explicit, tags: ["youtube", "music", "playlist-search"],
+    })));
+    await sql`
+      WITH incoming AS (
+        SELECT * FROM jsonb_to_recordset(${input}::jsonb) AS x(
+          yt_video_id text, title text, artist_name text, channel_id text, duration_sec integer,
+          thumbnail_url text, genre text, view_count bigint, is_explicit boolean, tags text[]
+        )
+      ), artist_rows AS (
+        INSERT INTO artists (name, yt_channel_id)
+        SELECT DISTINCT ON (channel_id) artist_name, NULLIF(channel_id, '') FROM incoming WHERE channel_id <> ''
+        ON CONFLICT (yt_channel_id) DO UPDATE SET name=EXCLUDED.name
+        RETURNING id, name, yt_channel_id
+      )
+      INSERT INTO tracks (yt_video_id, title, artist_id, duration_sec, thumbnail_url, genre, view_count, is_explicit, tags)
+      SELECT i.yt_video_id, i.title, COALESCE(a.id, name_match.id), i.duration_sec, i.thumbnail_url, i.genre, i.view_count, i.is_explicit, i.tags
+      FROM incoming i
+      LEFT JOIN artist_rows a ON a.yt_channel_id=i.channel_id AND i.channel_id <> ''
+      LEFT JOIN LATERAL (SELECT id FROM artists WHERE name=i.artist_name ORDER BY created_at LIMIT 1) name_match ON a.id IS NULL
+      ON CONFLICT (yt_video_id) DO UPDATE SET title=EXCLUDED.title, artist_id=EXCLUDED.artist_id,
+        duration_sec=EXCLUDED.duration_sec, thumbnail_url=EXCLUDED.thumbnail_url, genre=EXCLUDED.genre,
+        view_count=EXCLUDED.view_count, is_explicit=EXCLUDED.is_explicit, tags=EXCLUDED.tags
+    `;
+    const candidateRows = await sql`
+      SELECT t.id::text AS id,t.yt_video_id AS "ytId",t.title,COALESCE(a.name,'Unknown artist') AS artist,t.genre
+      FROM tracks t LEFT JOIN artists a ON a.id=t.artist_id
+      WHERE t.yt_video_id=ANY(${searchOrder}::text[]) AND t.is_playable=true
+      ORDER BY array_position(${searchOrder}::text[],t.yt_video_id)
+    `;
+    const searchScore = new Map(discovered.map((track) => [track.ytId, track.score]));
+    const candidates = candidateRows.map((row) => ({
+      id: String(row.id), title: String(row.title), artist: String(row.artist),
+      genre: typeof row.genre === "string" ? row.genre : null,
+      score: searchScore.get(String(row.ytId)) ?? 0,
+    }));
+    if (candidates.length < Math.min(8, parsed.data.count)) {
+      return NextResponse.json({ error: { code: "SEARCH_RESULTS_UNAVAILABLE", message: "Fresh search results could not be saved. Try again in a moment." } }, { status: 503 });
+    }
+
+    const mix = await generatePlaylistMix({ prompt: parsed.data.prompt, count: parsed.data.count, candidates, requestedArtist: requestedArtist?.name });
     if (!mix) return NextResponse.json({ error: { code: "AI_UNAVAILABLE", message: "AI could not create this mix. Check gateway credentials, model access, and prepaid AI credits." } }, { status: 503 });
+    const trackIds = diversifyPlaylistSelection(mix.trackIds, candidates, parsed.data.count, requestedArtist?.name);
+    if (trackIds.length < 4) return NextResponse.json({ error: { code: "PLAYLIST_NOT_DIVERSE", message: "Search returned too few distinct artists for a balanced playlist. Try again with another prompt." } }, { status: 409 });
 
     const [playlist] = await sql`
       WITH created AS (
@@ -63,7 +102,7 @@ export async function POST(request: Request) {
         RETURNING id, name, kind
       ), selected AS (
         SELECT t.id AS track_id, requested.ordinality
-        FROM unnest(${mix.trackIds}::uuid[]) WITH ORDINALITY AS requested(track_id, ordinality)
+        FROM unnest(${trackIds}::uuid[]) WITH ORDINALITY AS requested(track_id, ordinality)
         JOIN tracks t ON t.id=requested.track_id AND t.is_playable=true
       ), inserted AS (
         INSERT INTO playlist_tracks (playlist_id, track_id, position)
@@ -79,7 +118,10 @@ export async function POST(request: Request) {
     if (!playlist || playlist.trackCount < 4) {
       return NextResponse.json({ error: { code: "PLAYLIST_SAVE_FAILED", message: "The AI mix could not be saved with enough playable songs." } }, { status: 503 });
     }
-    return NextResponse.json({ playlist, description: mix.description, curation: mix.curation }, { status: 201 });
+    const curationMessage = mix.curation === "search-fallback"
+      ? "AI was unavailable, so Pulse used fresh music searches and balanced the tracks across artists."
+      : null;
+    return NextResponse.json({ playlist, description: mix.description, curation: mix.curation, curationMessage }, { status: 201 });
   } catch (error) {
     console.error("AI playlist creation failed:", error instanceof Error ? error.message : "database error");
     return NextResponse.json({ error: { code: "PLAYLIST_CREATE_FAILED", message: "This AI playlist could not be created." } }, { status: 503 });

@@ -1,0 +1,91 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { playerActions } from "@/lib/player/usePlayer";
+import { highQualityArtwork, type Track } from "@/lib/music";
+import { useAuthSession } from "@/components/auth-session-provider";
+import { notifyPlaylistsChanged } from "@/lib/playlists/events";
+
+type RecommendedTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number | null; cover: string; reason?: string; score?: number; genre?: string | null };
+type Shelf = { id: string; title: string; description?: string; items: RecommendedTrack[] };
+type FeedData = { shelves: Shelf[]; recent: RecommendedTrack[]; liked: RecommendedTrack[] };
+
+function asTrack(item: RecommendedTrack, index: number): Track {
+  const seconds = item.durationSec ?? 0;
+  return { id: item.id, ytId: item.ytId, title: item.title, artist: item.artist, album: item.genre ?? "YouTube Music", duration: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: highQualityArtwork(item.cover, item.ytId) };
+}
+
+function RecommendedPlaylistCard({ shelf }: { shelf: Shelf }) {
+  const items = shelf.items.slice(0, 20);
+  const queue = items.map(asTrack);
+  const [saving, setSaving] = useState(false);
+  const [savedHref, setSavedHref] = useState("");
+  const [saveError, setSaveError] = useState("");
+  async function saveMix() {
+    if (saving || !items.length) return;
+    setSaving(true); setSaveError("");
+    try {
+      const response = await fetch("/api/playlists", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: shelf.title, ytIds: items.map((item) => item.ytId) }) });
+      const data = await response.json();
+      if (!response.ok || !data?.playlist?.id) throw new Error(data?.error?.message ?? "This mix could not be saved.");
+      setSavedHref(`/playlist/${encodeURIComponent(data.playlist.id)}`);
+      notifyPlaylistsChanged();
+    } catch (error) { setSaveError(error instanceof Error ? error.message : "This mix could not be saved."); }
+    finally { setSaving(false); }
+  }
+  return <article className="recommended-playlist-card">
+    <div className="recommended-playlist-art" aria-hidden="true">
+      {items.slice(0, 4).map((item, index) => <span key={item.ytId} style={{ backgroundImage: `url(${highQualityArtwork(item.cover, item.ytId)})` }} className={`recommended-art-${index + 1}`} />)}
+      <button type="button" aria-label={`Play ${shelf.title}`} disabled={!queue.length} onClick={() => playerActions.playTrack(queue[0], queue, 0, "playlist")}>▶</button>
+    </div>
+    <div className="recommended-playlist-copy">
+      <span className="eyebrow muted">PULSE MIX · {items.length} SONGS</span>
+      <strong title={shelf.title}>{shelf.title}</strong>
+      <p>{shelf.description || "A playlist picked for your listening."}</p>
+    </div>
+    <div className="recommended-playlist-actions">
+      {savedHref ? <Link className="outline-button" href={savedHref}>Open playlist ↗</Link> : <button className="outline-button" type="button" disabled={saving || !items.length} onClick={() => void saveMix()}>{saving ? "Saving…" : "Save playlist"}</button>}
+      {saveError && <small role="status">{saveError}</small>}
+    </div>
+  </article>;
+}
+
+function RecommendationShelf({ shelf }: { shelf: Shelf }) {
+  const queue = shelf.items.map(asTrack);
+  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "similar-listeners" ? "A LIGHT COMMUNITY SIGNAL" : "PERSONALIZED FOR YOU"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <button className="recommend-card" key={`${shelf.id}-${item.ytId}`} onClick={() => playerActions.playTrack(queue[index], queue, index)}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong><small>{item.artist}</small><em>{item.reason ?? "From your listening"}</em></button>)}</div></section>;
+}
+
+export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discovery" }) {
+  const [feed, setFeed] = useState<FeedData>({ shelves: [], recent: [], liked: [] });
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let active = true;
+    const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
+    if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
+    void Promise.allSettled(requests).then((results) => {
+      if (!active) return;
+      const recommendations = results[0];
+      if (recommendations.status === "fulfilled") setFeed((current) => ({ ...current, shelves: recommendations.value.shelves ?? [] }));
+      else setMessage(recommendations.reason instanceof Error ? recommendations.reason.message : "Recommendations are warming up.");
+      const library = results[1];
+      if (library?.status === "fulfilled") setFeed((current) => ({ ...current, recent: (library.value.recent ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })), liked: (library.value.liked ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })) }));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [mode]);
+
+  if (loading) return <div className="feed-loading" role="status"><div /><div /><div /></div>;
+  const activityShelves = mode === "home" ? [
+    ...(feed.recent.length ? [{ id: "recent", title: "Your recent listens", items: feed.recent.slice(0, 8) }] : []),
+    ...(feed.liked.length ? [{ id: "liked", title: "Back in your rotation", items: feed.liked.slice(0, 8) }] : []),
+  ] : [];
+  const shelves = [...activityShelves, ...feed.shelves];
+  const playlistShelves = feed.shelves.filter((shelf) => shelf.items.length >= 3).slice(0, 3);
+  return <div className={mode === "home" ? "home-feed" : "discovery-feed"}>{playlistShelves.length > 0 && <section className="section-block recommended-playlists"><div className="section-heading"><div><div className="eyebrow muted">MADE FOR YOUR LISTENING</div><h2>Playlists to try</h2></div><Link className="text-link" href="/library">Your library <span>↗</span></Link></div><div className="recommended-playlist-list">{playlistShelves.map((shelf) => <RecommendedPlaylistCard key={shelf.id} shelf={shelf} />)}</div></section>}{shelves.map((shelf) => <RecommendationShelf key={shelf.id} shelf={shelf} />)}{message && shelves.length > 0 && <p className="feed-note">{message}</p>}{!shelves.length && <section className="recommend-empty"><strong>Your music feed is ready to learn your taste.</strong><span>Play a song or save a favorite. Pulse builds mixes from those choices.</span><Link className="feature-cta" href="/search">Find a song <span>⌕</span></Link></section>}</div>;
+}
+
+export function HomeBottomNote() {
+  const { user, loading } = useAuthSession();
+  return <section className="bottom-note"><span className="note-star">✳</span><div><strong>{loading ? "Making space for your music." : user ? `Your sound, ${user.displayName}.` : "Your library starts with a real search."}</strong><p>{loading ? "Your listening and saved tracks appear here." : user ? "Your listening history and recommendations are saved to your profile." : "Sign in to keep your listening and favorites across devices."}</p></div><Link href={user ? "/account" : "/auth/sign-in"}>{user ? "Your profile" : "Sign in"} <span>↗</span></Link></section>;
+}

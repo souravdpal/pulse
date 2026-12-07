@@ -122,5 +122,5 @@ export async function getYouTubeArtistProfile(artistId: string): Promise<Externa
 }
 
 export function normalizeSearch(value: string) {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\bft\.?\b/g, "feat").replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim();
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\bft\.?\b/g, "feat").replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().replace(/\bthe weekend\b/g, "the weeknd");
 }

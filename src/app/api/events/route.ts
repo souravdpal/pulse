@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getAnonymousUser } from "@/lib/anonymous-user";
 
-const eventType = z.enum(["play_start", "play_progress", "play_complete", "skip", "seek", "like", "unlike", "rating", "add_playlist", "search", "search_click", "impression", "replay", "playback_error"]);
+const eventType = z.enum(["play_start", "play_progress", "play_complete", "skip", "seek", "like", "unlike", "add_playlist", "search", "search_click", "impression", "replay", "playback_error"]);
 const eventSchema = z.object({
   type: eventType,
   trackId: z.string().max(128).optional(),
@@ -19,11 +19,7 @@ const eventSchema = z.object({
   hour: z.number().int().min(0).max(23),
   dow: z.number().int().min(0).max(6),
   ts: z.number().int().positive(),
-}).strict().superRefine((event, context) => {
-  if (event.type === "rating" && !/^rating:[0-5]:[1-5]$/.test(event.context ?? "")) {
-    context.addIssue({ code: "custom", message: "Song ratings must use a 1 to 5 star value.", path: ["context"] });
-  }
-});
+}).strict();
 const batchSchema = z.object({ events: z.array(eventSchema).min(1).max(100) }).strict();
 
 function errorResponse(code: string, message: string, status: number) {
@@ -45,7 +41,7 @@ async function ingest(request: Request) {
     const { id: userId } = await getAnonymousUser();
     const events = parsed.data.events.map((event) => {
       const bucket = Math.floor(event.ts / 5000);
-      const eventIdentity = event.type === "rating" ? `${event.trackId ?? ""}:${event.context ?? event.listenedSec ?? ""}` : event.trackId ?? event.query ?? "";
+      const eventIdentity = event.trackId ?? event.query ?? "";
       const dedupeKey = createHash("sha256").update(`${userId}|${event.sessionId}|${event.type}|${eventIdentity}|${bucket}`).digest("hex");
       return {
         ...event,
@@ -88,7 +84,6 @@ async function ingest(request: Request) {
             WHEN type = 'add_playlist' THEN 4.0
             WHEN type = 'search_click' THEN 1.0
             WHEN type = 'unlike' THEN -4.0
-            WHEN type = 'rating' THEN (split_part(context,':',3)::real - split_part(context,':',2)::real) * 2.0
             WHEN type = 'play_progress' AND duration_sec > 0 AND listened_sec / duration_sec > 0.5 THEN 1.5
             WHEN type = 'skip' AND listened_sec < 10 THEN -3.0
             WHEN type = 'skip' AND listened_sec < 30 THEN -1.5
@@ -116,7 +111,6 @@ async function ingest(request: Request) {
             WHEN type = 'play_complete' THEN 3.0 WHEN type = 'replay' THEN 4.0
             WHEN type = 'like' THEN 5.0 WHEN type = 'add_playlist' THEN 4.0
             WHEN type = 'search_click' THEN 1.0 WHEN type = 'unlike' THEN -4.0
-            WHEN type = 'rating' THEN (split_part(context,':',3)::real - split_part(context,':',2)::real) * 2.0
             WHEN type = 'play_progress' AND duration_sec > 0 AND listened_sec / duration_sec > 0.5 THEN 1.5
             WHEN type = 'skip' AND listened_sec < 10 THEN -3.0
             WHEN type = 'skip' AND listened_sec < 30 THEN -1.5
@@ -147,6 +141,28 @@ async function ingest(request: Request) {
         SELECT user_id, genre, score_delta FROM genre_rollup
         ON CONFLICT (user_id, genre) DO UPDATE SET score = user_genre_affinity.score + EXCLUDED.score
         RETURNING user_id, genre
+      ), tag_rollup AS (
+        SELECT inserted.user_id,lower(tag_values.tag) AS tag,
+          sum(CASE
+            WHEN inserted.type='play_start' THEN 0.2
+            WHEN inserted.type='play_complete' THEN 1.0
+            WHEN inserted.type='replay' THEN 1.2
+            WHEN inserted.type='like' THEN 1.5
+            WHEN inserted.type='unlike' THEN -1.2
+            WHEN inserted.type='add_playlist' THEN 1.2
+            WHEN inserted.type='play_progress' AND inserted.duration_sec>0 AND inserted.listened_sec/inserted.duration_sec>0.5 THEN 0.5
+            WHEN inserted.type='skip' AND inserted.listened_sec<30 THEN -0.7
+            ELSE 0 END)::real AS score_delta
+        FROM inserted JOIN tracks track ON track.id=inserted.track_id
+        CROSS JOIN LATERAL unnest(track.tags) AS tag_values(tag)
+        WHERE lower(tag_values.tag) NOT IN ('youtube','music')
+          AND inserted.type IN ('play_start','play_complete','replay','like','unlike','add_playlist','play_progress','skip')
+        GROUP BY inserted.user_id,lower(tag_values.tag)
+      ), tag_updates AS (
+        INSERT INTO user_tag_affinity (user_id,tag,score)
+        SELECT user_id,tag,score_delta FROM tag_rollup WHERE score_delta<>0
+        ON CONFLICT (user_id,tag) DO UPDATE SET score=user_tag_affinity.score+EXCLUDED.score
+        RETURNING user_id,tag
       ), time_rollup AS (
         SELECT inserted.user_id, inserted.dow, inserted.hour, track.genre, count(*)::real AS score_delta
         FROM inserted JOIN tracks track ON track.id = inserted.track_id

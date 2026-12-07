@@ -14,7 +14,7 @@ export function PlayerEngine() {
   const router = useRouter();
   const mountRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
-  const { status, dockVisible, current: currentTrack, duration: trackDuration, position: trackPosition } = usePlayer();
+  const { status, current: currentTrack, duration: trackDuration, position: trackPosition } = usePlayer();
   const activeTrack = useRef("");
   const lastTick = useRef(0);
   const lastProgress = useRef(0);
@@ -50,11 +50,14 @@ export function PlayerEngine() {
     if (!track || !resolveAudioSource(track)) return;
     const session = navigator.mediaSession;
     const actions: MediaSessionAction[] = ["play", "pause", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"];
+    const openNowPlaying = () => {
+      if (window.location.pathname !== "/now-playing") router.push("/now-playing");
+    };
     const handlers: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
-      play: () => playerActions.play(),
+      play: () => { openNowPlaying(); playerActions.play(); },
       pause: () => playerActions.pause(),
-      previoustrack: () => playerActions.previous(),
-      nexttrack: () => playerActions.next(),
+      previoustrack: () => { openNowPlaying(); playerActions.previous(); },
+      nexttrack: () => { openNowPlaying(); playerActions.next(); },
       seekto: (details) => { if (typeof details.seekTime === "number") playerActions.seek(details.seekTime); },
       seekbackward: (details) => playerActions.seek(Math.max(0, getPlayerState().position - (details.seekOffset ?? 10))),
       seekforward: (details) => playerActions.seek(Math.min(getPlayerState().duration, getPlayerState().position + (details.seekOffset ?? 10))),
@@ -63,16 +66,21 @@ export function PlayerEngine() {
       try { session.setActionHandler(action, handlers[action] ?? null); } catch { /* The browser or WebView may not support every action. */ }
     }
     return () => { for (const action of actions) { try { session.setActionHandler(action, null); } catch { /* Unsupported action. */ } } };
-  }, [currentTrack]);
+  }, [currentTrack, router]);
   useEffect(() => {
-    const saved = window.localStorage.getItem("pulse:video-dock-visible");
-    if (saved !== null) window.localStorage.removeItem("pulse:video-dock-visible");
-    playerActions.setDockVisible(false);
+    window.localStorage.removeItem("pulse:video-dock-visible");
     const sleepTimer = window.localStorage.getItem("pulse:sleep-timer");
     if (sleepTimer === "end") playerActions.setSleepTimer("end");
     else if (sleepTimer && Number.isFinite(Number(sleepTimer)) && Number(sleepTimer) > Date.now()) playerActions.setSleepTimer(Number(sleepTimer));
     else if (sleepTimer) window.localStorage.removeItem("pulse:sleep-timer");
   }, []);
+  useEffect(() => {
+    const openNowPlaying = () => {
+      if (window.location.pathname !== "/now-playing") router.push("/now-playing");
+    };
+    window.addEventListener("pulse:show-now-playing", openNowPlaying);
+    return () => window.removeEventListener("pulse:show-now-playing", openNowPlaying);
+  }, [router]);
   useEffect(() => {
     const onNativeTransport = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: string; state?: string; position?: number; duration?: number }>).detail;
@@ -159,7 +167,6 @@ export function PlayerEngine() {
     };
   // Player is mounted once at the root shell; status updates are handled by the store.
   }, []);
-  const dockHidden = !dockVisible || status === "idle";
   const audioActive = Boolean(currentTrack && resolveAudioSource(currentTrack));
-  return <><audio ref={audioRef} className="audio-source-element" preload="metadata" aria-label="Pulse audio playback" /><div className={`youtube-player-dock ${dockVisible ? "" : "youtube-player-hidden"}`} aria-label={dockHidden || audioActive ? undefined : "YouTube video player"} data-status={status} aria-hidden={dockHidden || audioActive} style={audioActive ? { display: "none" } : undefined}><div ref={mountRef} /></div></>;
+  return <><audio ref={audioRef} className="audio-source-element" preload="metadata" aria-label="Pulse audio playback" /><div className="youtube-player-dock youtube-player-hidden" data-status={status} aria-hidden="true" style={audioActive ? { display: "none" } : undefined}><div ref={mountRef} /></div></>;
 }

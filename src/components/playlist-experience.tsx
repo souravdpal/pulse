@@ -8,6 +8,7 @@ import { highQualityArtwork, type Track } from "@/lib/music";
 import { notifyPlaylistsChanged } from "@/lib/playlists/events";
 import { useAuthSession } from "@/components/auth-session-provider";
 import { artistHref } from "@/lib/artist-url";
+import { TrackContextMenu } from "@/components/track-context-menu";
 
 type PlaylistTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number | null; cover: string };
 type Playlist = { id: string; name: string; kind: string; coverUrl: string | null; cover: string | null };
@@ -109,7 +110,7 @@ export function PlaylistExperience({ id }: { id: string }) {
         <h1>{playlist?.name ?? "Playlist"}</h1>
         <p>A collection made for the songs you want to keep close.</p>
         <div className="playlist-actions">
-          <button className="feature-cta" disabled={!queue.length} onClick={() => playerActions.playTrack(queue[0], queue, 0, "playlist")}>Play playlist <span>▶</span></button>
+          <button className="feature-cta" disabled={!queue.length} onClick={() => playerActions.playTrackAndOpen(queue[0], queue, 0, "playlist")}>Play playlist <span>▶</span></button>
           <Link className="outline-button" href="/search">Add songs from search <span>↗</span></Link>
           <button className="outline-button" type="button" onClick={() => openEditor("name")}>Edit playlist</button>
           <button className="outline-button" type="button" onClick={() => openEditor("cover")}>Change cover</button>
@@ -123,8 +124,9 @@ export function PlaylistExperience({ id }: { id: string }) {
     {tracks.length ? <div className="track-list playlist-track-list">{tracks.map((track, index) => <div className="track-row playlist-row" key={track.ytId}>
       <span className="track-index">{String(index + 1).padStart(2, "0")}</span>
       <span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(track.cover, track.ytId)})` }} />
-      <span className="artist-track-copy"><button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index, "playlist")}><strong>{track.title}</strong></button><Link className="recommend-artist" href={artistHref(track.artist)}>{track.artist}</Link></span>
+      <span className="artist-track-copy"><button className="playlist-track-play" onClick={() => playerActions.playTrackAndOpen(queue[index], queue, index, "playlist")}><strong>{track.title}</strong></button><Link className="recommend-artist" href={artistHref(track.artist)}>{track.artist}</Link></span>
       <span className="track-duration">{track.durationSec ? `${Math.floor(track.durationSec / 60)}:${String(track.durationSec % 60).padStart(2, "0")}` : "—"}</span>
+      <TrackContextMenu track={queue[index]} />
       <button className="playlist-remove" aria-label={`Remove ${track.title}`} onClick={() => void remove(track)}>×</button>
     </div>)}</div> : !loading && !error ? <div className="recommend-empty"><strong>This playlist is ready for your songs.</strong><span>Search for music and add it to this playlist.</span><Link className="feature-cta" href="/search">Find music <span>⌕</span></Link></div> : null}
     {editor && <div className="playlist-editor-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditor(null); }}>

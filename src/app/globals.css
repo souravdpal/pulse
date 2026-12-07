@@ -416,3 +416,144 @@ body{background:radial-gradient(ellipse at 78% -20%,#443743 0,transparent 39%),r
 .ai-playlist-error p{margin:0}
 .ai-playlist-error button{justify-self:start;margin-top:3px;padding:0;border:0;background:none;color:#e4eabf;font-size:10px;text-decoration:underline;text-underline-offset:3px}
 .ai-playlist-error button:hover{color:#fff}
+
+/* Pulse obsidian system */
+:root{--bg:#09090b;--panel:#111114;--panel-soft:#18181d;--line:#ffffff12;--ink:#f6f6f7;--muted:#a1a1aa;--lime:#fa243c;--mint:#ff375f;--font-display:var(--font-sans);--surface-raised:#17171b;--accent-wash:#fa243c18;--player-bar-height:88px}
+html{background:#09090b;scroll-behavior:smooth}
+body{background:radial-gradient(ellipse at 68% -24%,#251117 0,transparent 40%),#09090b;color:#f6f6f7;letter-spacing:-.018em}
+button,a,input{outline-color:#ff375f}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #ff375f;outline-offset:3px}
+.sidebar{background:rgba(12,12,15,.88);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border-right-color:#ffffff0d;padding-top:27px}
+.brand-mark{background:#fa243c;color:#fff}.brand-period,.nav-link.active .nav-icon,.nav-link:hover .nav-icon{color:#ff536a}
+.nav-link.active{background:linear-gradient(90deg,#fa243c20,#ffffff05);box-shadow:inset 2px 0 #fa243c;color:#fff}
+.nav-icon{color:#b4b4bd}.side-divider,.sidebar-bottom{border-color:#ffffff0e}
+.topbar{left:var(--topbar-left);height:var(--topbar-height);display:flex;gap:20px;padding-inline:clamp(18px,3.2vw,48px);background:rgba(10,10,13,.78);border-bottom-color:#ffffff0d;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+.history-buttons button,.search-pill,.profile-button{border-color:#ffffff16;background:rgba(255,255,255,.045)}
+.search-pill{width:min(490px,50vw);height:42px;border-radius:16px;color:#d4d4da}
+.search-pill input{min-width:0;flex:1;border:0;background:transparent;color:var(--ink);outline:0;font-size:12px}
+.search-pill input::placeholder{color:#8d8d97}
+.search-pill button{border:0;background:transparent;color:#ff536a;font-size:17px}
+.profile-button{background:#29292f;border-color:#ffffff20;color:#fff}
+.page-content{padding-top:calc(var(--topbar-height) + 34px);padding-inline:clamp(24px,4vw,58px);max-width:1580px}
+.welcome-row{margin-bottom:34px}.welcome-row h1,.subpage h1,.library-page-heading h1{font-family:var(--font-sans);font-size:clamp(33px,4.1vw,54px);line-height:1.02;letter-spacing:-.065em;font-weight:720}
+.welcome-row h1 em,.subpage h1 em{font-family:var(--font-sans);font-style:normal;font-weight:720;color:#ff536a}
+.welcome-row p,.subpage-intro{max-width:660px;color:#a1a1aa;line-height:1.6}
+.round-arrow,.feature-cta,.quick-play,.mix-play,.search-play{background:#fa243c;color:#fff}
+.round-arrow{border:0;box-shadow:0 6px 24px #fa243c35}
+.feature-cta{border-radius:999px;padding:11px 17px;font-weight:680;box-shadow:0 6px 20px #fa243c25;transition:filter .18s,transform .18s}
+.feature-cta:hover{filter:brightness(1.12);transform:translateY(-1px)}
+.section-block{margin-top:46px}.section-heading{margin-bottom:17px}.section-heading h2{font-size:clamp(19px,2vw,25px);font-weight:670;letter-spacing:-.045em}.eyebrow,.side-label{color:#9999a3;font-size:9px;letter-spacing:.15em}.eyebrow.muted{color:#9999a3}
+.personalized-mood-shelf{margin:18px 0 34px;padding:22px;border:1px solid #ffffff11;border-radius:21px;background:linear-gradient(145deg,rgba(28,20,24,.86),rgba(17,17,21,.75));box-shadow:0 18px 52px #0003}
+.personalized-mood-shelf .section-heading{align-items:center}.personalized-mood-shelf .section-heading h2{margin-top:6px}.personalized-mood-shelf .section-heading p{margin:7px 0 0;color:#a1a1aa;font-size:11px}
+.mood-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.mood-card{min-height:145px;height:auto;border:1px solid #ffffff20;border-radius:15px;padding:17px;background:#19191e;text-decoration:none;transition:transform .18s,border-color .18s,filter .18s}
+.mood-card:after{border-color:#ffffff28;right:-16px;bottom:-52px;box-shadow:0 0 0 15px #ffffff08,0 0 0 31px #ffffff05}
+.mood-card:hover{transform:translateY(-3px);border-color:#ffffff45;filter:brightness(1.08)}
+.mood-rose{background:linear-gradient(135deg,#712b39,#291a22)}.mood-blue{background:linear-gradient(135deg,#344867,#171d2b)}.mood-violet{background:linear-gradient(135deg,#55406b,#211a2c)}.mood-amber{background:linear-gradient(135deg,#76512d,#2d2119)}
+.mood-icon{font-size:19px;color:#fff;margin-bottom:auto}.mood-card strong{position:relative;z-index:1;max-width:92%;font-size:14px;line-height:1.3}.mood-card>span:nth-of-type(2){position:relative;z-index:1;font-size:10px;color:#ffffffb8;line-height:1.45}.mood-arrow{color:#fff}.mood-refresh{width:35px;height:35px;border:1px solid #ffffff1b;border-radius:50%;background:#ffffff08;color:#e9e9ee;font-size:19px;transition:transform .25s}.mood-refresh:hover{transform:rotate(45deg);background:#ffffff12}.mood-grid-loading span{height:145px;border-radius:15px;background:linear-gradient(100deg,#ffffff06,#ffffff12,#ffffff06);background-size:200% 100%;animation:mood-shimmer 1.2s infinite}
+@keyframes mood-shimmer{to{background-position:-200% 0}}
+.home-search-block{background:transparent;border:0;box-shadow:none;padding:0}.home-start-grid{display:none}
+.recommendation-shelf{margin-top:42px}.recommendation-shelf .recommend-grid{display:flex;gap:14px;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x mandatory;padding:2px 3px 12px;scrollbar-width:none}.recommendation-shelf .recommend-grid::-webkit-scrollbar{display:none}
+.recommendation-shelf .recommend-card{position:relative;flex:0 0 clamp(164px,16vw,205px);max-width:205px;min-width:0;padding:9px 9px 35px;border:1px solid #ffffff11;border-radius:16px;background:rgba(22,22,27,.8);box-shadow:0 10px 28px #0003;scroll-snap-align:start;transition:transform .18s,border-color .18s,background .18s}
+.recommendation-shelf .recommend-card:hover{transform:translateY(-3px);border-color:#ff375f60;background:#1c1b21}
+.recommendation-shelf .recommend-cover{aspect-ratio:1;width:100%;border-radius:11px;margin:0 0 11px;background-color:#19191e;box-shadow:none}
+.recommendation-shelf .recommend-play strong{font-size:12px;font-weight:640}.recommendation-shelf .recommend-artist{margin-top:5px;color:#c5c5cd;font-size:10px}.recommendation-shelf .recommend-card em{display:block;margin-top:7px;color:#85858f;font-size:9px}
+.recommended-playlists{margin-top:44px}.recommended-playlist-card{grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:18px;padding:13px;border:1px solid #ffffff12;border-radius:17px;background:rgba(20,20,24,.78);box-shadow:0 12px 34px #0002}
+.recommended-playlist-art{aspect-ratio:1;border-radius:12px;background-color:#1d1d23;background-size:cover;background-position:center;box-shadow:0 10px 25px #0005}.recommended-playlist-art>span{display:none}.recommended-playlist-art>button{right:12px;bottom:12px;width:39px;height:39px;background:#fa243c;color:#fff;box-shadow:0 6px 22px #fa243c55}
+.recommended-playlist-copy strong{font-size:18px}.recommended-playlist-copy p{font-size:11px;color:#a1a1aa;line-height:1.55}.outline-button,.filter-pill,.create-button{border-color:#ffffff19;background:#ffffff07;color:#d5d5dc;border-radius:999px}.filter-pill.selected{background:#fa243c;color:#fff;border-color:#fa243c}
+.artist-recommendation-shelf,.now-playing-artist-shelf{margin-top:38px}.artist-recommendation-row{display:flex;gap:22px;overflow-x:auto;padding:4px 2px 13px;scrollbar-width:none;overscroll-behavior-inline:contain}.artist-recommendation-row::-webkit-scrollbar{display:none}
+.artist-recommendation{flex:0 0 92px;display:grid;justify-items:center;gap:8px;text-align:center}.artist-recommendation>span{display:grid;place-items:center;width:78px;aspect-ratio:1;border-radius:50%;background:#202027 center/cover;border:1px solid #ffffff14;color:#d7d7df;font-size:24px;box-shadow:0 9px 24px #0004;transition:transform .18s,border-color .18s}.artist-recommendation:hover>span{transform:scale(1.05);border-color:#ff375f80}.artist-recommendation strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:640}.artist-recommendation small{color:#898993;font-size:9px}
+.track-row{position:relative;min-height:62px;padding:8px 10px;border-bottom-color:#ffffff0a;border-radius:10px}.track-row:hover{background:#ffffff08}.track-art{width:42px;height:42px;border-radius:8px}.track-info strong,.artist-track-copy strong{font-size:12px}.track-info span{font-size:10px}.track-index,.track-duration{font-size:10px;color:#92929c}.artist-name-link,.recommend-artist,.player-artist-link,.now-playing-artist{color:#c5c5cd}.artist-name-link:hover,.recommend-artist:hover,.player-artist-link:hover,.now-playing-artist:hover{color:#ff6678}
+.track-context-menu{position:relative;justify-self:end;align-self:center;z-index:5}.track-context-trigger{width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:#b0b0ba;font-size:16px;letter-spacing:1px}.track-context-trigger:hover,.track-context-trigger[aria-expanded=true]{background:#ffffff10;color:#fff}
+.recommend-card .track-context-menu{position:absolute;right:8px;bottom:6px}.recommend-card .track-context-trigger{height:28px}
+.track-context-popover{position:absolute;z-index:80;right:0;top:calc(100% + 5px);width:238px;max-height:min(68vh,470px);overflow:auto;padding:6px;border:1px solid #ffffff1b;border-radius:13px;background:rgba(28,28,33,.98);box-shadow:0 18px 50px #000b;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.track-context-popover>button,.track-context-popover>a{display:block;width:100%;padding:10px 11px;border:0;border-radius:8px;background:transparent;text-align:left;color:#e8e8ed;font-size:11px}.track-context-popover>button:hover,.track-context-popover>a:hover{background:#ffffff0e;color:#fff}.track-context-popover .playlist-picker{display:block;width:100%;margin:0}.track-context-popover .playlist-picker>button{width:100%;padding:10px 11px;border:0;border-radius:8px;background:transparent;text-align:left;color:#e8e8ed;font-size:11px}.track-context-popover .playlist-picker>button:hover{background:#ffffff0e}.track-context-popover .playlist-picker-popover{position:relative;top:auto;right:auto;width:100%;margin-top:4px;background:#15151a}.track-context-popover small{display:block;padding:4px 10px;color:#ff9aaa;font-size:9px}
+.context-rating{padding:10px 11px;border-top:1px solid #ffffff0d;border-bottom:1px solid #ffffff0d}.context-rating>span{display:block;margin-bottom:7px;color:#a1a1aa;font-size:10px}.context-rating>div{display:flex;gap:6px}.context-rating button{padding:2px;border:0;background:transparent;color:#ff536a;font-size:19px}
+.search-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 0 9px;scrollbar-width:none}.search-tabs button{flex:none;padding:9px 15px;border:1px solid #ffffff12;border-radius:999px;background:#ffffff06;color:#c0c0c8;font-size:11px}.search-tabs button.selected{border-color:#fa243c;background:#fa243c;color:#fff}
+.search-top-result{max-width:720px;margin:25px 0 30px;padding:17px;border:1px solid #ffffff12;border-radius:17px;background:linear-gradient(135deg,#21151a,#141418 65%);box-shadow:0 14px 42px #0003}.search-top-artist,.search-top-song{display:flex;align-items:center;gap:14px;width:100%;margin-top:12px;padding:0;border:0;background:transparent;text-align:left;color:#fff}.search-top-artist>span,.search-top-song>span{flex:none;width:68px;height:68px;border-radius:50%;background:#24242a center/cover;display:grid;place-items:center;color:#ccc;font-size:24px}.search-top-song>span{border-radius:10px}.search-top-artist h3,.search-top-song h3{margin:0 0 6px;font-size:19px}.search-top-artist small,.search-top-song small{color:#a1a1aa;font-size:10px}.search-top-song>b{margin-left:auto;color:#ff536a;font-size:18px}.search-track-heading{margin-top:28px}
+.artist-profile-hero{border-color:#ffffff12;background:linear-gradient(130deg,#1d1d23,#121216);box-shadow:0 18px 48px #0003}.artist-profile-copy h1{font-weight:740;letter-spacing:-.06em}.artist-profile-image{border-color:#ffffff20}
+.player-bar{height:88px;grid-template-columns:minmax(0,1fr) minmax(300px,1.18fr) minmax(0,1fr);padding:0 25px;background:rgba(17,17,21,.88);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border-top:1px solid #ffffff16;box-shadow:0 -14px 42px #0004}
+.playing-track{gap:12px}.mini-cover{width:49px;height:49px;border-radius:8px;background-color:#202027}.playing-copy strong{font-size:11px}.playing-copy span{font-size:10px}.like-button{color:#bcbcc5}.like-button.mode-active{color:#fa243c!important}
+.player-center{width:min(500px,100%)}.player-controls{gap:clamp(12px,1.6vw,23px)}.player-controls button,.player-tools button,.player-tools>a{color:#b5b5bf}.player-controls .play-button{width:40px;height:40px;background:#f7f7f8;color:#121216;font-size:12px}.progress-row{margin-top:8px}.progress-row span{font-variant-numeric:tabular-nums;color:#91919b;font-size:9px}.seek-range{accent-color:#fa243c;background:linear-gradient(to right,#fa243c var(--progress,40%),#ffffff25 var(--progress,40%))}
+.player-tools{gap:15px}.player-tools>a{font-size:15px}.player-lyrics-toggle{font-size:15px}.volume-range{background:linear-gradient(to right,#ff375f 63%,#ffffff33 63%)}
+.player-bar .track-rating.compact{display:flex;align-items:center;justify-items:unset;margin:0}.player-bar .track-rating.compact>div{gap:0}.player-bar .track-rating.compact button{padding:0 1px;color:#ff536a;font-size:13px}
+.mobile-nav{background:rgba(11,11,14,.93);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border-top-color:#ffffff10}.mobile-nav a{color:#898993}.mobile-nav a span{color:#b4b4be}.mobile-nav a.active{color:#fff}.mobile-nav a.active span{color:#ff536a}
+.queue-panel{background:rgba(22,22,27,.97);border-color:#ffffff18;backdrop-filter:blur(25px)}.queue-item.is-current strong,.queue-item i{color:#ff536a}
+.filter-pills{flex-wrap:wrap}.search-message{color:#b1b1bb}
+.youtube-player-dock,.youtube-player-hidden{position:fixed!important;left:-220px!important;top:auto!important;right:auto!important;bottom:0!important;width:200px!important;height:200px!important;opacity:0!important;overflow:hidden!important;pointer-events:none!important;z-index:-1!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+.youtube-player-dock iframe{position:absolute!important;left:0!important;top:0!important;width:200px!important;height:200px!important;opacity:0!important}
+.now-playing-layout{position:relative;isolation:isolate;align-items:center;gap:clamp(34px,7vw,96px);max-width:1150px;padding:24px 18px}.now-playing-layout:before{content:"";position:absolute;inset:-70px -4vw;z-index:-1;background-image:var(--player-art);background-position:center;background-size:cover;filter:blur(58px) saturate(1.35);opacity:.2;mask-image:linear-gradient(180deg,transparent 0%,#000 20%,#000 75%,transparent 100%);pointer-events:none}
+.now-playing-page{max-width:520px;padding:28px 0}.now-playing-cover{width:min(34vw,390px);min-width:250px;border-radius:18px;border:1px solid #ffffff19;box-shadow:0 24px 80px #0008}.now-playing-page h1{font-family:var(--font-sans);font-weight:740;letter-spacing:-.05em}.now-playing-progress{gap:12px}.now-playing-progress span{font-variant-numeric:tabular-nums;color:#9a9aa4}.large-player-controls{gap:clamp(17px,2.4vw,34px)}.large-player-controls .play-button{background:#f7f7f8;color:#111115}.track-rating{color:#a8a8b1}.track-rating button{color:#ff536a}.lyrics-panel{border-color:#ffffff15;border-radius:18px;background:rgba(19,19,24,.67);backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}.lyrics-lines p.active{color:#fff}
+.radio-feed{margin-top:34px;padding:20px;border:1px solid #ffffff0e;background:rgba(18,18,22,.56);box-shadow:none}.radio-card{border:1px solid #ffffff0d;background:rgba(24,24,29,.9)}
+.artist-recommendation-shelf .section-heading,.now-playing-artist-shelf .eyebrow{margin-bottom:14px}
+.library-cover,.recommend-cover,.mix-cover,.track-art{background-color:#19191e}
+.recommend-empty{border-color:#ffffff12;background:#121216;border-radius:18px}.recommend-empty .feature-cta{color:#fff}
+.now-playing-actions .text-link{color:#b6b6c0}
+.ai-playlist-studio,.playlist-editor,.playlist-picker-popover{background:#15151a;border-color:#ffffff15}
+.ai-playlist-studio h2,.playlist-editor-heading h2{font-family:var(--font-sans);font-weight:700}
+.playlist-editor input,.playlist-editor select{background:#0d0d11;border-color:#ffffff17;color:#f5f5f7}
+.mood-card:focus-visible,.recommend-card:focus-within{outline-color:#ff375f}
+@media(min-width:761px){.main-column{padding-bottom:calc(var(--player-bar-height) + 34px)}.sidebar{bottom:var(--player-bar-height)}.player-bar{grid-template-columns:minmax(210px,1fr) minmax(330px,1.2fr) minmax(190px,1fr)}.topbar .search-pill{margin-inline:auto}.recommendation-shelf .recommend-grid{margin-inline:-3px}.library-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:20px}}
+@media(max-width:1100px) and (min-width:761px){.player-bar{grid-template-columns:minmax(180px,1fr) minmax(260px,1fr) minmax(130px,.8fr);padding-inline:16px}.player-controls{gap:12px}.player-tools{gap:9px}.player-bar .track-rating.compact button{font-size:11px}.recommendation-shelf .recommend-card{flex-basis:175px}}
+@media(max-width:760px){
+  :root{--topbar-height:62px;--player-bar-height:70px;--topbar-left:0px}
+  .topbar{left:0;padding-inline:14px;gap:9px}.search-pill{height:39px;width:auto;flex:1;padding-inline:12px}.search-pill kbd,.search-pill button{display:none}.profile-button{flex:none}
+  .main-column{padding-bottom:calc(150px + env(safe-area-inset-bottom))}.page-content{padding:calc(var(--topbar-height) + 23px) 16px 25px}
+  .welcome-row{align-items:flex-end;margin:0 0 25px}.welcome-row h1,.subpage h1,.library-page-heading h1{font-size:36px;line-height:1.06}.welcome-row p{font-size:11px}.round-arrow{flex:none}
+  .personalized-mood-shelf{margin:12px 0 28px;padding:16px;border-radius:17px}.personalized-mood-shelf .section-heading{margin-bottom:13px}.mood-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.mood-card{min-height:124px;padding:13px;border-radius:13px}.mood-grid-loading span{height:124px}.mood-card strong{font-size:12px}.mood-card>span:nth-of-type(2){font-size:9px}
+  .recommendation-shelf{margin-top:32px}.section-heading h2{font-size:20px}.recommendation-shelf .recommend-grid{gap:10px;margin-inline:-16px;padding:2px 16px 12px}.recommendation-shelf .recommend-card{flex:0 0 min(42vw,180px);max-width:180px;padding:8px 8px 33px;border-radius:14px}.recommendation-shelf .recommend-play strong{font-size:10px}.recommendation-shelf .recommend-artist{font-size:9px}
+  .artist-recommendation-row{gap:15px;margin-inline:-3px}.artist-recommendation{flex-basis:75px;gap:6px}.artist-recommendation>span{width:64px}.artist-recommendation strong{font-size:9px}
+  .player-bar{left:12px;right:12px;bottom:calc(68px + env(safe-area-inset-bottom));width:auto;height:62px;padding:0 10px;grid-template-columns:minmax(0,1fr) 42px;border:1px solid #ffffff18;border-radius:16px;background:rgba(24,24,29,.94);box-shadow:0 12px 34px #0008;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+  .playing-track{gap:9px;min-width:0}.mini-cover{width:42px;height:42px;border-radius:9px}.playing-copy{gap:4px}.playing-copy strong{font-size:10px}.playing-copy span{font-size:9px}.like-button,.player-bar .track-rating.compact,.player-tools{display:none!important}.player-center{width:42px}.player-controls{gap:0}.player-controls button:not(.play-button){display:none}.player-controls .play-button{width:36px;height:36px;background:#f5f5f7;color:#111115}.progress-row{display:none}
+  .mobile-nav{height:calc(64px + env(safe-area-inset-bottom));padding:0 8px env(safe-area-inset-bottom);justify-content:space-around}.mobile-nav a{min-width:64px;min-height:50px;font-size:9px}
+  .now-playing-layout{display:grid;grid-template-columns:1fr;gap:26px;padding:10px 2px}.now-playing-page{padding:8px 3px 0}.now-playing-cover{width:min(78vw,370px);min-width:0;margin-bottom:20px;border-radius:17px}.now-playing-page h1{font-size:24px}.now-playing-page>p{font-size:12px}.large-player-controls{margin:17px 0 20px;gap:clamp(10px,4vw,20px)}.large-player-controls button{font-size:18px}.large-player-controls .play-button{width:50px;height:50px}.lyrics-panel{max-height:440px;padding:19px 17px}.lyrics-lines{max-height:280px}.now-playing-artist-shelf{margin-top:25px}
+  .radio-feed{margin:24px -4px 10px;padding:14px;border-radius:16px}.radio-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.radio-card{padding:8px 8px 42px}
+  .track-row{grid-template-columns:22px 40px minmax(0,1fr) 34px 32px;gap:7px;min-height:59px;padding-inline:4px}.track-art{width:38px;height:38px}.track-info strong,.artist-track-copy strong{font-size:10px}.track-duration{font-size:9px}.track-context-trigger{width:30px;height:30px}.search-track{grid-template-columns:18px 36px minmax(0,1fr) 31px 30px 30px;gap:5px}.search-track .track-art{width:35px;height:35px}.search-track .track-info span{font-size:8px}.search-play{width:28px;height:28px}
+  .search-top-result{margin:20px 0;padding:14px;border-radius:14px}.search-top-artist>span,.search-top-song>span{width:57px;height:57px}.search-top-artist h3,.search-top-song h3{font-size:16px}.search-tabs{margin-inline:-3px}
+  .track-context-popover{position:fixed;top:auto;right:12px;bottom:calc(136px + env(safe-area-inset-bottom));width:min(270px,calc(100vw - 24px));max-height:60dvh}
+  .artist-profile-hero{grid-template-columns:78px minmax(0,1fr);padding:15px 0 19px;border-radius:0;background:transparent;box-shadow:none}.artist-profile-image{width:78px}.artist-profile-copy h1{font-size:30px}
+  .recommended-playlist-card{grid-template-columns:104px minmax(0,1fr);gap:12px}.recommended-playlist-art{width:104px}.recommended-playlist-copy strong{font-size:14px}.recommended-playlist-actions{grid-column:1/-1}
+  .library-toolbar{overflow:auto}.library-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.track-context-popover .playlist-picker-popover{position:relative}
+  .queue-panel{right:10px;bottom:calc(142px + env(safe-area-inset-bottom));max-height:60dvh}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* Search cards use the same controls and hierarchy as recommendation cards. */
+.search-top-song{display:grid;gap:0;margin-top:12px}
+.search-top-song-play{display:grid;grid-template-columns:68px minmax(0,1fr) auto;align-items:center;gap:14px;width:100%;padding:0;border:0;background:transparent;text-align:left;color:#fff}
+.search-top-song-play>span:first-child{width:68px;height:68px;border-radius:10px;background:#24242a center/cover;display:block}
+.search-top-song-copy{min-width:0}.search-top-song-copy h3{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-top-song-play>b{color:#ff536a;font-size:18px}
+.search-top-song-artist{margin:5px 0 0 82px;color:#bdbdc6;font-size:10px}
+.search-top-song-artist:hover,.related-artist:hover{color:#ff6678}
+.related-card{display:grid;gap:7px;align-content:start;border:1px solid #ffffff12;background:rgba(22,22,27,.8);border-radius:13px;padding:9px;color:#f6f6f7}
+.related-play{display:grid;gap:8px;width:100%;padding:0;border:0;background:transparent;text-align:left;color:inherit}
+.related-play>span{display:block;width:100%;aspect-ratio:1;border-radius:9px;background:#202027 center/cover}
+.related-play strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.related-artist{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#bdbdc6;font-size:10px}
+.related-card em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#85858f;font-size:9px;font-style:normal}
+.ai-playlist-studio.compact{grid-template-columns:minmax(0,1fr) minmax(300px,.85fr);gap:clamp(18px,3vw,42px);margin:26px 0;padding:clamp(19px,2.5vw,30px);border-color:#ffffff12;border-radius:17px;background:linear-gradient(135deg,rgba(31,20,25,.88),rgba(18,18,22,.9) 72%);box-shadow:0 16px 40px #0002}
+.ai-playlist-studio.compact:after{right:7%;top:-125px;border-color:#ff375f12;box-shadow:0 0 0 32px #ff375f04,0 0 0 64px #ff375f03}
+.ai-playlist-studio.compact h2{margin:10px 0 7px;font-size:clamp(23px,3vw,34px);line-height:1.08;letter-spacing:-.05em}
+.ai-playlist-studio.compact .ai-studio-copy>p{max-width:450px;margin:0;color:#a1a1aa;font-size:11px;line-height:1.55}
+.ai-playlist-studio.compact .ai-prompt-ideas{display:flex;flex-wrap:wrap;gap:7px;margin-top:15px}
+.ai-playlist-studio.compact .ai-prompt-ideas button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:7px 10px;border:1px solid #ffffff16;border-radius:999px;background:#ffffff05;color:#d0d0d7;font-size:9px}
+.ai-playlist-studio.compact .ai-prompt-ideas button:hover{border-color:#ff536a66;color:#fff}
+.ai-playlist-studio.compact .ai-playlist-form{gap:9px;padding:13px;border-color:#ffffff13;border-radius:12px;background:rgba(12,12,15,.58);box-shadow:none}
+.ai-playlist-studio.compact .ai-playlist-form label{font-size:10px;color:#e7e7ec}
+.ai-playlist-studio.compact .ai-playlist-form textarea{min-height:72px;padding:10px;font-size:11px}
+.ai-playlist-studio.compact .ai-playlist-form-bottom{gap:8px}
+.ai-playlist-studio.compact .ai-count-options{display:flex;gap:5px}
+.ai-playlist-studio.compact .ai-count-options button{padding:6px 8px;border-color:#ffffff18;background:#ffffff05;font-size:9px}
+.ai-playlist-studio.compact .ai-count-options button.selected{border-color:#fa243c;background:#fa243c22;color:#fff}
+.ai-playlist-studio.compact .ai-playlist-form .feature-cta{padding:9px 12px;font-size:10px}
+.ai-playlist-studio.compact .ai-playlist-form textarea:focus{border-color:#ff536a77;box-shadow:0 0 0 3px #fa243c18}
+.library-card:hover,.radio-card:hover,.artist-profile-card:hover,.recommended-playlist-card:hover{border-color:#ff375f55}
+@media(max-width:760px){
+  .search-top-song-play{grid-template-columns:57px minmax(0,1fr) auto;gap:11px}
+  .search-top-song-play>span:first-child{width:57px;height:57px}
+  .search-top-song-artist{margin-left:68px}
+  .ai-playlist-studio.compact{grid-template-columns:1fr;gap:16px;margin:20px 0;padding:16px}
+  .ai-playlist-studio.compact h2{font-size:25px}
+  .ai-playlist-studio.compact .ai-playlist-form-bottom{align-items:center;flex-direction:row}
+  .ai-playlist-studio.compact .ai-playlist-form .feature-cta{white-space:normal}
+}

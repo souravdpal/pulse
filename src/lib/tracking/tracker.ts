@@ -1,4 +1,4 @@
-export type EventType = "play_start" | "play_progress" | "play_complete" | "skip" | "seek" | "like" | "unlike" | "rating" | "add_playlist" | "search" | "search_click" | "impression" | "replay" | "playback_error";
+export type EventType = "play_start" | "play_progress" | "play_complete" | "skip" | "seek" | "like" | "unlike" | "add_playlist" | "search" | "search_click" | "impression" | "replay" | "playback_error";
 export type ClientEvent = {
   type: EventType;
   trackId?: string;

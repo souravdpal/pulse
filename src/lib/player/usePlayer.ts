@@ -9,8 +9,8 @@ import { nextQueueIndex, previousQueueIndex } from "./queue";
 export type PlayerStatus = "idle" | "loading" | "playing" | "paused" | "buffering" | "blocked" | "error";
 type SleepTimer = number | "end" | null;
 export type QueueSource = "standard" | "playlist";
-type PlayerState = { current: Track | null; queue: Track[]; index: number; queueSource: QueueSource; status: PlayerStatus; position: number; duration: number; volume: number; repeat: "off" | "all" | "one"; shuffle: boolean; dockVisible: boolean; sleepTimer: SleepTimer };
-const initial: PlayerState = { current: null, queue: [], index: -1, queueSource: "standard", status: "idle", position: 0, duration: 0, volume: 0.8, repeat: "off", shuffle: false, dockVisible: false, sleepTimer: null };
+type PlayerState = { current: Track | null; queue: Track[]; index: number; queueSource: QueueSource; status: PlayerStatus; position: number; duration: number; volume: number; repeat: "off" | "all" | "one"; shuffle: boolean; sleepTimer: SleepTimer };
+const initial: PlayerState = { current: null, queue: [], index: -1, queueSource: "standard", status: "idle", position: 0, duration: 0, volume: 0.8, repeat: "off", shuffle: false, sleepTimer: null };
 let state = initial;
 let provider: PlaybackProvider | null = null;
 const subscribers = new Set<() => void>();
@@ -26,6 +26,30 @@ export const playerActions = {
     setState({ current: track, queue, index, queueSource, status: "loading", position: 0, duration: 0 });
     provider?.load(track, { queue, index });
     provider?.play();
+  },
+  playTrackAndOpen(track: Track, queue: Track[] = [track], index = 0, queueSource: QueueSource = "standard") {
+    this.playTrack(track, queue, index, queueSource);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("pulse:show-now-playing"));
+  },
+  playNext(track: Track) {
+    if (!state.current || state.index < 0) {
+      this.playTrackAndOpen(track, [track], 0);
+      return;
+    }
+    const currentId = state.current.ytId;
+    if (track.ytId === currentId) return;
+    const queue = state.queue.filter((item) => item.ytId !== track.ytId);
+    const currentIndex = queue.findIndex((item) => item.ytId === currentId);
+    if (currentIndex < 0) {
+      setState({ queue: [state.current, track], index: 0 });
+      return;
+    }
+    queue.splice(currentIndex + 1, 0, track);
+    setState({ queue, index: currentIndex });
+  },
+  addToQueue(track: Track) {
+    if (state.queue.some((item) => item.ytId === track.ytId)) return;
+    setState({ queue: [...state.queue, track] });
   },
   play() {
     if (state.current) provider?.load(state.current, { startSeconds: state.position });
@@ -71,7 +95,6 @@ export const playerActions = {
     if (typeof window !== "undefined") window.localStorage.removeItem("pulse:sleep-timer");
     return true;
   },
-  setDockVisible(dockVisible: boolean) { setState({ dockVisible }); if (typeof window !== "undefined") window.localStorage.setItem("pulse:video-dock-visible", String(dockVisible)); },
   next(ended = false) {
     if (!state.queue.length) return;
     const trackId = state.current?.ytId ?? state.current?.id;

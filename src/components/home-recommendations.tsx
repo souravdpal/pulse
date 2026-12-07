@@ -7,11 +7,12 @@ import { highQualityArtwork, type Track } from "@/lib/music";
 import { useAuthSession } from "@/components/auth-session-provider";
 import { notifyPlaylistsChanged } from "@/lib/playlists/events";
 import { artistHref } from "@/lib/artist-url";
-import { RecommendationFeedback } from "@/components/recommendation-feedback";
+import { TrackContextMenu } from "@/components/track-context-menu";
 
 type RecommendedTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number | null; cover: string; reason?: string; score?: number; genre?: string | null };
 type Shelf = { id: string; title: string; description?: string; items: RecommendedTrack[] };
-type FeedData = { shelves: Shelf[]; recent: RecommendedTrack[]; liked: RecommendedTrack[] };
+type FeedArtist = { id: string; name: string; channelId?: string; image?: string; reason?: string };
+type FeedData = { shelves: Shelf[]; recent: RecommendedTrack[]; liked: RecommendedTrack[]; artists: FeedArtist[] };
 
 function asTrack(item: RecommendedTrack, index: number): Track {
   const seconds = item.durationSec ?? 0;
@@ -37,9 +38,8 @@ function RecommendedPlaylistCard({ shelf }: { shelf: Shelf }) {
     finally { setSaving(false); }
   }
   return <article className="recommended-playlist-card">
-    <div className="recommended-playlist-art" aria-hidden="true">
-      {items.slice(0, 4).map((item, index) => <span key={item.ytId} style={{ backgroundImage: `url(${highQualityArtwork(item.cover, item.ytId)})` }} className={`recommended-art-${index + 1}`} />)}
-      <button type="button" aria-label={`Play ${shelf.title}`} disabled={!queue.length} onClick={() => playerActions.playTrack(queue[0], queue, 0, "playlist")}>▶</button>
+    <div className="recommended-playlist-art" aria-hidden="true" style={items[0] ? { backgroundImage: `linear-gradient(180deg, transparent 45%, #09090b88), url(${highQualityArtwork(items[0].cover, items[0].ytId)})` } : undefined}>
+      <button type="button" aria-label={`Play ${shelf.title}`} disabled={!queue.length} onClick={() => playerActions.playTrackAndOpen(queue[0], queue, 0, "playlist")}>▶</button>
     </div>
     <div className="recommended-playlist-copy">
       <span className="eyebrow muted">PULSE MIX · {items.length} SONGS</span>
@@ -55,12 +55,17 @@ function RecommendedPlaylistCard({ shelf }: { shelf: Shelf }) {
 
 function RecommendationShelf({ shelf }: { shelf: Shelf }) {
   const queue = shelf.items.map(asTrack);
-  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "discover" ? "A STARTING POINT" : "YOUR LISTENING, YOUR MIX"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <article className="recommend-card" key={`${shelf.id}-${item.ytId}`}><button className="recommend-play" aria-label={`Play ${item.title}`} onClick={() => { try { const key = "pulse:hidden-recommendations"; const old = JSON.parse(localStorage.getItem(key) ?? "[]"); localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500))); } catch { /* The current page still filters the played track. */ } playerActions.playTrack(queue[index], queue, index); window.dispatchEvent(new CustomEvent("pulse:recommendation-played", { detail: item.ytId })); }}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong></button><Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link><em>{item.reason ?? "From your listening"}</em>{shelf.id !== "recent" && shelf.id !== "liked" && <RecommendationFeedback ytId={item.ytId} title={item.title} />}</article>)}</div></section>;
+  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "discover" ? "A STARTING POINT" : "YOUR LISTENING, YOUR MIX"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <article className="recommend-card" key={`${shelf.id}-${item.ytId}`}><button className="recommend-play" aria-label={`Play ${item.title}`} onClick={() => { try { const key = "pulse:hidden-recommendations"; const old = JSON.parse(localStorage.getItem(key) ?? "[]"); localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500))); } catch { /* The current page still filters the played track. */ } playerActions.playTrackAndOpen(queue[index], queue, index); window.dispatchEvent(new CustomEvent("pulse:recommendation-played", { detail: item.ytId })); }}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong></button><Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link><em>{item.reason ?? "From your listening"}</em><TrackContextMenu track={queue[index]} /></article>)}</div></section>;
+}
+
+function ArtistRecommendationShelf({ artists }: { artists: FeedArtist[] }) {
+  if (!artists.length) return null;
+  return <section className="section-block artist-recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">ARTISTS TO EXPLORE</div><h2>More voices for your rotation</h2></div></div><div className="artist-recommendation-row">{artists.map((artist) => <Link href={artistHref(artist.name, artist.channelId)} className="artist-recommendation" key={artist.channelId || artist.id}><span style={artist.image ? { backgroundImage: `url(${artist.image})` } : undefined}>♫</span><strong>{artist.name}</strong><small>{artist.reason ?? "Artist"}</small></Link>)}</div></section>;
 }
 
 export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discovery" }) {
   const { user, loading: authLoading } = useAuthSession();
-  const [feed, setFeed] = useState<FeedData>({ shelves: [], recent: [], liked: [] });
+  const [feed, setFeed] = useState<FeedData>({ shelves: [], recent: [], liked: [], artists: [] });
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const requestId = useRef(0);
@@ -70,7 +75,7 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
     queueMicrotask(() => {
       if (!active) return;
       setLoading(true);
-      setFeed({ shelves: [], recent: [], liked: [] });
+      setFeed({ shelves: [], recent: [], liked: [], artists: [] });
       setMessage("");
     });
     if (authLoading) return () => { active = false; };
@@ -79,12 +84,13 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
       if (!force && Date.now() - lastRefreshAt < 60_000) return;
       lastRefreshAt = Date.now();
       const version = ++requestId.current;
-      const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
+      const hour = new Date().getHours();
+      const requests = [fetch(`/api/recommend?mode=home&fresh=${Date.now()}&hour=${hour}`, { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
       if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
       void Promise.allSettled(requests).then((results) => {
         if (!active || version !== requestId.current) return;
         const recommendations = results[0];
-        if (recommendations.status === "fulfilled") { let hidden = new Set<string>(); try { hidden = new Set(JSON.parse(localStorage.getItem("pulse:hidden-recommendations") ?? "[]")); } catch { /* Feed can still load without local storage. */ } setFeed((current) => ({ ...current, shelves: (recommendations.value.shelves ?? []).map((shelf: Shelf) => ({ ...shelf, items: shelf.items.filter((item) => !hidden.has(item.ytId)) })) })); setMessage(""); }
+        if (recommendations.status === "fulfilled") { let hidden = new Set<string>(); try { hidden = new Set([...JSON.parse(localStorage.getItem("pulse:hidden-recommendations") ?? "[]"), ...JSON.parse(localStorage.getItem("pulse:less-like-recommendations") ?? "[]")]); } catch { /* Feed can still load without local storage. */ } setFeed((current) => ({ ...current, shelves: (recommendations.value.shelves ?? []).map((shelf: Shelf) => ({ ...shelf, items: shelf.items.filter((item) => !hidden.has(item.ytId)) })), artists: recommendations.value.artists ?? [] })); setMessage(""); }
         else setMessage(recommendations.reason instanceof Error ? recommendations.reason.message : "Recommendations are warming up.");
         const library = results[1];
         if (library?.status === "fulfilled") setFeed((current) => ({ ...current, recent: (library.value.recent ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })), liked: (library.value.liked ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })) }));
@@ -116,7 +122,7 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
   ] : [];
   const shelves = [...activityShelves, ...feed.shelves];
   const playlistShelves = feed.shelves.filter((shelf) => shelf.items.length >= 3).slice(0, 3);
-  return <div className={mode === "home" ? "home-feed" : "discovery-feed"}>{playlistShelves.length > 0 && <section className="section-block recommended-playlists"><div className="section-heading"><div><div className="eyebrow muted">MADE FOR YOUR LISTENING</div><h2>Playlists to try</h2></div><Link className="text-link" href="/library">Your library <span>↗</span></Link></div><div className="recommended-playlist-list">{playlistShelves.map((shelf) => <RecommendedPlaylistCard key={shelf.id} shelf={shelf} />)}</div></section>}{shelves.map((shelf) => <RecommendationShelf key={shelf.id} shelf={shelf} />)}{message && shelves.length > 0 && <p className="feed-note">{message}</p>}{!shelves.length && <section className="recommend-empty"><strong>Your music feed is ready to learn your taste.</strong><span>Play a song or save a favorite. Pulse builds mixes from those choices.</span><Link className="feature-cta" href="/search">Find a song <span>⌕</span></Link></section>}</div>;
+  return <div className={mode === "home" ? "home-feed" : "discovery-feed"}><ArtistRecommendationShelf artists={feed.artists} />{playlistShelves.length > 0 && <section className="section-block recommended-playlists"><div className="section-heading"><div><div className="eyebrow muted">MADE FOR YOUR LISTENING</div><h2>Playlists to try</h2></div><Link className="text-link" href="/library">Your library</Link></div><div className="recommended-playlist-list">{playlistShelves.map((shelf) => <RecommendedPlaylistCard key={shelf.id} shelf={shelf} />)}</div></section>}{shelves.map((shelf) => <RecommendationShelf key={shelf.id} shelf={shelf} />)}{message && shelves.length > 0 && <p className="feed-note">{message}</p>}{!shelves.length && <section className="recommend-empty"><strong>Your music feed is ready to learn your taste.</strong><span>Play a song or save a favorite. Pulse builds mixes from those choices.</span><Link className="feature-cta" href="/search">Find a song <span>⌕</span></Link></section>}</div>;
 }
 
 export function HomeBottomNote() {

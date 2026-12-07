@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PlaylistPicker } from "@/components/playlist-picker";
 import { playerActions, usePlayer } from "@/lib/player/usePlayer";
 import type { Track } from "@/lib/music";
 import Link from "next/link";
 import { artistHref } from "@/lib/artist-url";
-import { RecommendationFeedback } from "@/components/recommendation-feedback";
+import { TrackContextMenu } from "@/components/track-context-menu";
 
 type RadioTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number; cover: string; reason: string; genre?: string | null };
 function asTrack(item: RadioTrack, index: number): Track {
@@ -39,6 +38,7 @@ export function NowPlayingRadio() {
       const excluded = reset ? [] : tracks.map((track) => track.ytId).slice(-100);
       const params = new URLSearchParams({ seed: seedId, cursor: String(page) });
       if (excluded.length) params.set("exclude", excluded.join(","));
+      if (!reset && tracks.length) params.set("excludeArtists", [...new Set(tracks.map((track) => track.artist))].join("|"));
       const response = await fetch(`/api/recommend?${params}`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data?.error?.message ?? "Recommendations are taking a moment.");
@@ -60,5 +60,7 @@ export function NowPlayingRadio() {
     return () => observer.disconnect();
   }, [cursor, hasMore, loading, load]);
 
-  return <section className="radio-feed"><div className="section-heading"><div><div className="eyebrow muted">MADE FROM YOUR LISTENING</div><h2>Keep the music going</h2><p className="radio-intro">Fresh songs from the artists and styles you spend time with.</p></div></div>{error && <p className="search-message" role="status">{error}</p>}{tracks.length > 0 && <div className="radio-grid">{tracks.map((item, index) => <article className="radio-card" key={item.ytId}><button className="radio-card-play" onClick={() => { try { const key = "pulse:hidden-recommendations"; const old = JSON.parse(localStorage.getItem(key) ?? "[]"); localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500))); } catch { /* Radio still updates in this session. */ } playerActions.playTrack(asTrack(item, index), tracks.map(asTrack), index); setTracks((previous) => previous.filter((track) => track.ytId !== item.ytId)); }}><span className="recommend-cover" style={{ backgroundImage: `url(${item.cover})` }}><i>▶</i></span><strong>{item.title}</strong></button><Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link><em>{item.reason}</em><PlaylistPicker compact ytId={item.ytId} /><RecommendationFeedback ytId={item.ytId} title={item.title} onHide={() => setTracks((previous) => previous.filter((track) => track.ytId !== item.ytId))} /></article>)}</div>}{loading && <div className="radio-loading" role="status">Finding another set of songs…</div>}<div className="radio-sentinel" ref={sentinel} />{!hasMore && tracks.length > 0 && <p className="feed-note">You’re up to date. More music will arrive as your listening history grows.</p>}</section>;
+  const artistSuggestions = [...new Map(tracks.map((track) => [track.artist.toLowerCase(), track])).values()].slice(0, 8);
+
+  return <section className="radio-feed"><div className="section-heading"><div><div className="eyebrow muted">MADE FROM YOUR LISTENING</div><h2>Keep the music going</h2><p className="radio-intro">Fresh songs from the artists and styles you spend time with.</p></div></div>{error && <p className="search-message" role="status">{error}</p>}{artistSuggestions.length > 0 && <section className="now-playing-artist-shelf"><div className="eyebrow muted">ARTISTS TO EXPLORE</div><div className="artist-recommendation-row">{artistSuggestions.map((artist) => <Link className="artist-recommendation" href={artistHref(artist.artist)} key={artist.artist}><span style={artist.cover ? { backgroundImage: `url(${artist.cover})` } : undefined}>♫</span><strong>{artist.artist}</strong><small>Radio pick</small></Link>)}</div></section>}{tracks.length > 0 && <div className="radio-grid">{tracks.map((item, index) => <article className="radio-card" key={item.ytId}><button className="radio-card-play" onClick={() => { try { const key = "pulse:hidden-recommendations"; const old = JSON.parse(localStorage.getItem(key) ?? "[]"); localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500))); } catch { /* Radio still updates in this session. */ } playerActions.playTrackAndOpen(asTrack(item, index), tracks.map(asTrack), index); setTracks((previous) => previous.filter((track) => track.ytId !== item.ytId)); }}><span className="recommend-cover" style={{ backgroundImage: `url(${item.cover})` }}><i>▶</i></span><strong>{item.title}</strong></button><Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link><em>{item.reason}</em><TrackContextMenu track={asTrack(item, index)} onDismiss={() => setTracks((previous) => previous.filter((track) => track.ytId !== item.ytId))} /></article>)}</div>}{loading && <div className="radio-loading" role="status">Finding another set of songs…</div>}<div className="radio-sentinel" ref={sentinel} />{!hasMore && tracks.length > 0 && <p className="feed-note">You’re up to date. More music will arrive as your listening history grows.</p>}</section>;
 }

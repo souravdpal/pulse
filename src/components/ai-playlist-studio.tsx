@@ -1,10 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { notifyPlaylistsChanged } from "@/lib/playlists/events";
 
-const ideas = ["Rainy-night indie", "Warm focus, no lyrics", "Hindi songs for a long drive"];
+type Mood = { name: string; query: string };
 
 export function AiPlaylistStudio({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
@@ -12,6 +12,22 @@ export function AiPlaylistStudio({ compact = false }: { compact?: boolean }) {
   const [count, setCount] = useState(12);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [moods, setMoods] = useState<Mood[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadMoods = () => {
+      const hour = new Date().getHours();
+      void fetch(`/api/moods?hour=${hour}&dow=${new Date().getDay()}`, { cache: "no-store" })
+        .then((response) => response.ok ? response.json() : null)
+        .then((body) => { if (active) setMoods(Array.isArray(body?.moods) ? body.moods.slice(0, 3) : []); })
+        .catch(() => { if (active) setMoods([]); });
+    };
+    loadMoods();
+    window.addEventListener("pulse:listening-updated", loadMoods);
+    const interval = window.setInterval(loadMoods, 10 * 60_000);
+    return () => { active = false; window.removeEventListener("pulse:listening-updated", loadMoods); window.clearInterval(interval); };
+  }, []);
 
   function tryBroaderPrompt() {
     const style = prompt.match(/\b(hindi|punjabi|tamil|telugu|bengali|marathi|malayalam|kannada|urdu|indian|indie|rock|pop|jazz|soul|rap|bollywood|classical|lofi|ambient|acoustic|metal|country|electronic|r&b)\b/i)?.[0];
@@ -46,12 +62,12 @@ export function AiPlaylistStudio({ compact = false }: { compact?: boolean }) {
 
   return <section className={`ai-playlist-studio${compact ? " compact" : ""}`}>
     <div className="ai-studio-copy">
-      <div className="eyebrow"><span className="ai-spark">✳</span> YOUR MOMENT, MIXED</div>
-      <h2>Tell us the feeling.<br /><em>We’ll find the songs.</em></h2>
-      <p>AI curates playable songs from Pulse’s catalog, tuned to the music you return to.</p>
-      <div className="ai-prompt-ideas" aria-label="Playlist prompt ideas">
-        {ideas.map((idea) => <button key={idea} type="button" onClick={() => { setPrompt(idea); setError(""); }}>{idea}</button>)}
-      </div>
+      <div className="eyebrow"><span className="ai-spark">✳</span> BUILD A MIX</div>
+      <h2>Music for this moment.</h2>
+      <p>Describe a mood, activity, or sound. Pulse finds playable songs and balances artists.</p>
+      {moods.length > 0 && <div className="ai-prompt-ideas" aria-label="Your current listening moods">
+        {moods.map((mood) => <button key={mood.query} type="button" onClick={() => { setPrompt(mood.query); setError(""); }}>{mood.name}</button>)}
+      </div>}
     </div>
     <form className="ai-playlist-form" onSubmit={(event) => void createPlaylist(event)}>
       <label htmlFor="ai-playlist-prompt">What should this playlist feel like?</label>

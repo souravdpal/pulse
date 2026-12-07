@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { playerActions } from "@/lib/player/usePlayer";
-import { PlaylistPicker } from "@/components/playlist-picker";
 import type { Track } from "@/lib/music";
 import { highQualityArtwork } from "@/lib/music";
 import type { ExternalArtistProfile } from "@/lib/youtube";
 import { artistHref } from "@/lib/artist-url";
+import { TrackContextMenu } from "@/components/track-context-menu";
 
 export function ArtistProfileExperience({ profile }: { profile: ExternalArtistProfile }) {
   const tracks = profile.tracks;
@@ -24,18 +24,18 @@ export function ArtistProfileExperience({ profile }: { profile: ExternalArtistPr
   return <div className="subpage artist-profile-page">
     <section className="artist-profile-hero">
       <div className="artist-profile-image" style={profile.artist.thumbnail ? { backgroundImage: `url("${profile.artist.thumbnail.replaceAll('"', "")}")` } : undefined} />
-      <div className="artist-profile-copy"><div className="eyebrow muted">ARTIST PROFILE</div><h1>{profile.artist.name}</h1>{profile.artist.monthlyListeners && <p>{profile.artist.monthlyListeners} monthly listeners</p>}{profile.artist.description && <p className="artist-profile-description">{profile.artist.description}</p>}<button className="feature-cta" disabled={!queue.length} onClick={() => playerActions.playTrack(queue[0], queue, 0)}>Play artist songs <span>▶</span></button></div>
+      <div className="artist-profile-copy"><div className="eyebrow muted">ARTIST PROFILE</div><h1>{profile.artist.name}</h1>{profile.artist.monthlyListeners && <p>{profile.artist.monthlyListeners} monthly listeners</p>}{profile.artist.description && <p className="artist-profile-description">{profile.artist.description}</p>}<button className="feature-cta" disabled={!queue.length} onClick={() => playerActions.playTrackAndOpen(queue[0], queue, 0)}>Play artist songs <span>▶</span></button></div>
     </section>
     <section className="section-block artist-catalog"><div className="section-heading"><div><div className="eyebrow muted">YOUTUBE MUSIC CATALOG</div><h2>All available songs</h2></div><span className="feed-note">{tracks.length} songs</span></div>
       {tracks.length ? <div className="track-list playlist-track-list">{tracks.map((track, index) => <div className="track-row playlist-row" key={track.ytId}>
         <span className="track-index">{String(index + 1).padStart(2, "0")}</span>
         <span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(track.cover, track.ytId)})` }} />
-        <span className="artist-track-copy"><button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index)}><strong>{track.title}</strong></button><Link className="recommend-artist" href={artistHref(track.artist, profile.artist.id)}>{track.artist}</Link></span>
+        <span className="artist-track-copy"><button className="playlist-track-play" onClick={() => playerActions.playTrackAndOpen(queue[index], queue, index)}><strong>{track.title}</strong></button><Link className="recommend-artist" href={artistHref(track.artist, profile.artist.id)}>{track.artist}</Link></span>
         <span className="track-duration">{track.durationSec ? `${Math.floor(track.durationSec / 60)}:${String(track.durationSec % 60).padStart(2, "0")}` : "—"}</span>
-        <PlaylistPicker compact ytId={track.ytId} />
+        <TrackContextMenu track={queue[index]} />
       </div>)}</div> : <p className="search-message">No playable songs were returned for this artist. Try searching the artist again.</p>}
     </section>
-    {profile.relatedArtists.length > 0 && <section className="section-block related-artists"><div className="section-heading"><div><div className="eyebrow muted">MORE TO EXPLORE</div><h2>Related artists</h2></div></div><div className="artist-profile-grid">{profile.relatedArtists.map((artist) => <Link className="artist-profile-card" href={artistHref(artist.id, artist.name)} key={artist.id}>
+    {profile.relatedArtists.length > 0 && <section className="section-block related-artists"><div className="section-heading"><div><div className="eyebrow muted">MORE TO EXPLORE</div><h2>Related artists</h2></div></div><div className="artist-profile-grid">{profile.relatedArtists.map((artist) => <Link className="artist-profile-card" href={artistHref(artist.name, artist.id)} key={artist.id}>
       <span style={artist.thumbnail ? { backgroundImage: `url("${artist.thumbnail.replaceAll('"', "")}")` } : undefined}>♫</span><strong>{artist.name}</strong>{artist.subscribers && <small>{artist.subscribers}</small>}
     </Link>)}</div></section>}
   </div>;

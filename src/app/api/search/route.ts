@@ -3,16 +3,10 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { normalizeSearch, searchYouTubeMusic } from "@/lib/youtube";
 import { getAnonymousUser } from "@/lib/anonymous-user";
-import { highQualityArtwork } from "@/lib/music";
 
 const querySchema = z.string().trim().min(1).max(120);
-type TrackRecord = { id: string; ytId: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number; explicit?: boolean };
-type TrackDbRow = { id: string; yt_video_id: string; title: string; artist: string; duration_sec: number | null; thumbnail_url: string | null; genre: string | null; is_explicit?: boolean; score?: number };
-type SearchPayload = { tracks: TrackRecord[]; artists: { id: string; name: string; image?: string }[]; related: { id: string; title: string; items: TrackRecord[] }[]; notice?: string };
-
-function formatTrack(row: TrackDbRow): TrackRecord {
-  return { id: row.id, ytId: row.yt_video_id, title: row.title, artist: row.artist, durationSec: row.duration_sec ?? 0, cover: highQualityArtwork(row.thumbnail_url, row.yt_video_id), genre: row.genre, explicit: row.is_explicit === true };
-}
+type TrackRecord = { id: string; ytId: string; title: string; artist: string; artistId?: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number; explicit?: boolean };
+type SearchPayload = { tracks: TrackRecord[]; artists: { id: string; artistId?: string; name: string; image?: string }[]; related: { id: string; title: string; items: TrackRecord[] }[]; notice?: string };
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -34,42 +28,18 @@ export async function GET(request: Request) {
     userId = user.id;
     const [settings] = await sql`SELECT show_explicit FROM user_settings WHERE user_id = ${userId}::uuid`;
     showExplicit = settings?.show_explicit === true;
-    const aliasRows = await sql`SELECT alt FROM search_aliases WHERE term = ${query} OR alt = ${query} LIMIT 8`;
-    const variants = [...new Set([query, ...aliasRows.map((row) => String(row.alt))])];
-    const local = await sql`
-      SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
-        t.duration_sec, t.thumbnail_url, t.genre, t.is_explicit,
-        (CASE WHEN t.title_norm=${query} THEN 2.0 WHEN t.title_norm LIKE ${`${query}%`} THEN 0.8 ELSE 0 END
-          + GREATEST(similarity(t.title_norm, ${query}), similarity(COALESCE(a.name_norm, ''), ${query}),
-            word_similarity(${query}, t.title_norm), ts_rank(t.search_doc, websearch_to_tsquery('simple', ${query})))) AS score
-      FROM tracks t LEFT JOIN artists a ON a.id = t.artist_id
-      WHERE t.is_playable = true AND a.name IS NOT NULL AND (${showExplicit} OR t.is_explicit = false) AND (
-        (${mode === "mixes"} AND (t.duration_sec >= 600 OR t.title ~* '(mix|playlist|live|compilation|full album|radio)')) OR
-        (${mode === "songs"} AND t.duration_sec BETWEEN 45 AND 599 AND t.title !~* '(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode)')
-      ) AND (
-        t.title_norm % ${query} OR COALESCE(a.name_norm, '') % ${query} OR
-        t.search_doc @@ websearch_to_tsquery('simple', ${query}) OR
-        t.title_norm = ANY(${variants}::text[])
-      )
-      ORDER BY score DESC, COALESCE(t.view_count, 0) DESC LIMIT 30
-    `;
-    payload.tracks = local.map((row) => ({ ...formatTrack(row as TrackDbRow), score: Math.max(0, Math.min(100, Number(row.score) * 70)) }));
   } catch (error) {
     if (process.env.DATABASE_URL) console.warn("Local Pulse search is unavailable:", error instanceof Error ? error.message : "database error");
   }
 
-  {
-    try {
-      const external = await searchYouTubeMusic(parsed.data, 20, { type: mode, showExplicit });
-      const fresh = external.filter((track) => /^[A-Za-z0-9_-]{11}$/.test(track.ytId)
-        && (mode === "mixes" || (track.durationSec >= 45 && track.durationSec < 600))
-        && (showExplicit || !track.explicit));
-      if (!fresh.length && payload.tracks.length) payload.notice = "Fresh search returned no matches. These saved catalog results may be older.";
-      payload.tracks = [
-        ...fresh.map((track) => ({ id: track.id, ytId: track.ytId, title: track.title, artist: track.artist, durationSec: track.durationSec, cover: track.image, genre: track.genre, reason: track.reason, score: track.score, rank: track.rank, explicit: track.explicit })),
-        ...payload.tracks.filter((track) => !fresh.some((item) => item.ytId === track.ytId)),
-      ].slice(0, 30);
-      if (sql && fresh.length) {
+  try {
+    const external = await searchYouTubeMusic(parsed.data, 30, { type: mode, showExplicit });
+    const fresh = external.filter((track) => /^[A-Za-z0-9_-]{11}$/.test(track.ytId)
+      && (mode === "mixes" || (track.durationSec >= 45 && track.durationSec < 600))
+      && (showExplicit || !track.explicit));
+    payload.tracks = fresh.map((track) => ({ id: track.id, ytId: track.ytId, title: track.title, artist: track.artist, artistId: track.channelId || undefined, durationSec: track.durationSec, cover: track.image, genre: track.genre, reason: track.reason, score: track.score, rank: track.rank, explicit: track.explicit }));
+    if (!fresh.length) payload.notice = "No close music matches were found. Try the song title and artist together.";
+    if (sql && fresh.length) {
         try {
             const input = JSON.stringify(fresh.map((track) => ({ yt_video_id: track.ytId, title: track.title, artist_name: track.artist, channel_id: track.channelId, duration_sec: track.durationSec || null, thumbnail_url: track.image, genre: track.genre, view_count: track.viewCount, is_explicit: track.explicit, tags: ["youtube", "music"] })));
           await sql`
@@ -96,42 +66,14 @@ export async function GET(request: Request) {
         } catch (error) {
           console.warn("YouTube Music results could not be cached:", error instanceof Error ? error.message : "database error");
         }
-      }
-    } catch (error) {
-      console.warn("YouTube Music search is unavailable:", error instanceof Error ? error.message : "Python function error");
-      if (payload.tracks.length) payload.notice = "Fresh search is unavailable. These saved catalog results may be older.";
     }
+  } catch (error) {
+    console.warn("YouTube Music search is unavailable:", error instanceof Error ? error.message : "Python function error");
+    payload.notice = "Live music search is unavailable right now. Please try again shortly.";
   }
 
-  if (sql && payload.tracks.length) {
-    try {
-      const genre = payload.tracks.find((track) => track.genre)?.genre;
-      if (genre) {
-        const neighbours = await sql`SELECT dst FROM genre_graph WHERE src = ${genre} ORDER BY weight DESC LIMIT 4`;
-        const relatedGenres = neighbours.map((row) => String(row.dst));
-        if (relatedGenres.length) {
-          const rows = await sql`
-            SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
-              t.duration_sec, t.thumbnail_url, t.genre, t.is_explicit
-            FROM tracks t LEFT JOIN artists a ON a.id = t.artist_id
-            WHERE t.genre = ANY(${relatedGenres}::text[]) AND t.is_playable = true AND a.name IS NOT NULL
-              AND (${showExplicit} OR t.is_explicit=false) AND t.duration_sec BETWEEN 45 AND 599
-              AND t.title !~* '(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode)'
-            ORDER BY COALESCE(t.view_count, 0) DESC LIMIT 12
-          `;
-          const items = rows.map((row) => ({ ...formatTrack(row as TrackDbRow), reason: `Because you searched ${genre}` }));
-          payload.related = [
-            { id: "same-genre", title: `More like ${genre}`, items: payload.tracks.filter((track) => track.genre === genre).slice(0, 8).map((track) => ({ ...track, reason: `Because you searched ${genre}` })) },
-            { id: "nearby-genres", title: "You might also like", items },
-          ].filter((shelf) => shelf.items.length > 0);
-        }
-      }
-      const byName = new Map(payload.tracks.map((track) => [track.artist, track]));
-      payload.artists = [...byName.values()].slice(0, 8).map((track) => ({ id: normalizeSearch(track.artist).replace(/\s+/g, "-"), name: track.artist }));
-    } catch (error) {
-      console.warn("Search exploration cache is unavailable:", error instanceof Error ? error.message : "database error");
-    }
-  }
+  const byName = new Map(payload.tracks.map((track) => [track.artist, track]));
+  payload.artists = [...byName.values()].slice(0, 8).map((track) => ({ id: normalizeSearch(track.artist).replace(/\s+/g, "-"), artistId: track.artistId, name: track.artist, image: track.cover }));
 
   return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
 }

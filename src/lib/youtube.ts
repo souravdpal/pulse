@@ -29,6 +29,11 @@ export type ExternalTrack = Omit<Track, "ytId"> & { ytId: string } & {
   reason: string;
   explicit: boolean;
 };
+export type ExternalArtistProfile = {
+  artist: { id: string; name: string; thumbnail: string; description: string; monthlyListeners: string };
+  tracks: Array<{ id: string; ytId: string; title: string; artist: string; durationSec: number; cover: string; score: number; reason: string }>;
+  relatedArtists: Array<{ id: string; name: string; thumbnail: string; subscribers?: string }>;
+};
 
 function inferGenre(query: string): string | null {
   const terms = ["lofi", "lo-fi", "chill", "ambient", "rock", "pop", "punjabi", "jazz", "soul", "hip-hop", "indie"];
@@ -86,6 +91,34 @@ export async function searchYouTubeMusic(query: string, limit = 20, options: { t
       explicit: item.explicit === true,
     };
   });
+}
+
+export async function getYouTubeArtistProfile(artistId: string): Promise<ExternalArtistProfile> {
+  const endpoint = new URL("/api/yt_finder", apiBaseUrl());
+  endpoint.searchParams.set("type", "artist-profile");
+  endpoint.searchParams.set("artist_id", artistId);
+  const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
+  if (!response.ok) throw new Error(`YouTube Music artist lookup failed with status ${response.status}.`);
+  const profile = await response.json() as {
+    artist?: ExternalArtistProfile["artist"];
+    tracks?: Array<{ id: string; videoId: string; title: string; artist: string; durationSeconds?: number | null; thumbnail?: string; score?: number; reason?: string }>;
+    relatedArtists?: ExternalArtistProfile["relatedArtists"];
+  };
+  if (!profile.artist || !Array.isArray(profile.tracks)) throw new Error("YouTube Music returned an invalid artist profile.");
+  return {
+    artist: profile.artist,
+    tracks: profile.tracks.filter((track) => /^[A-Za-z0-9_-]{11}$/.test(track.videoId)).map((track) => ({
+      id: track.id,
+      ytId: track.videoId,
+      title: track.title,
+      artist: track.artist,
+      durationSec: Number(track.durationSeconds) || 0,
+      cover: highQualityArtwork(track.thumbnail, track.videoId),
+      score: Math.max(0, Math.min(100, Number(track.score) || 0)),
+      reason: track.reason || "Artist catalog",
+    })),
+    relatedArtists: profile.relatedArtists ?? [],
+  };
 }
 
 export function normalizeSearch(value: string) {

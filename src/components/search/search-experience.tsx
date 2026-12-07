@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { playerActions } from "@/lib/player/usePlayer";
 import type { Track } from "@/lib/music";
@@ -9,13 +10,17 @@ import { useSearchParams } from "next/navigation";
 import { PlaylistPicker } from "@/components/playlist-picker";
 import { HomeRecommendations } from "@/components/home-recommendations";
 
-type ResultTrack = { id: string; ytId: string; audioUrl?: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number };
+type ResultTrack = { id: string; ytId: string; artistId?: string; audioUrl?: string; title: string; artist: string; durationSec: number; cover: string; genre: string | null; reason?: string; score?: number; rank?: number };
 type Shelf = { id: string; title: string; items: ResultTrack[] };
-type SearchData = { tracks: ResultTrack[]; artists: { id: string; name: string }[]; related: Shelf[]; notice?: string };
+type SearchData = { tracks: ResultTrack[]; artists: { id: string; artistId?: string; name: string; image?: string }[]; related: Shelf[]; notice?: string };
 type SearchMode = "songs" | "mixes";
 
 function toTrack(result: ResultTrack, index: number): Track {
   return { id: result.id, ytId: result.ytId || undefined, audioUrl: result.audioUrl, title: result.title, artist: result.artist, album: result.genre ?? (result.audioUrl ? "Direct audio" : "YouTube"), duration: `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}`, durationSec: result.durationSec, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: highQualityArtwork(result.cover, result.ytId) };
+}
+
+function artistHref(name: string, artistId?: string) {
+  return `/artist/${encodeURIComponent(artistId || name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}`;
 }
 
 function directAudioResult(value: string): ResultTrack | null {
@@ -40,6 +45,7 @@ export function SearchExperience() {
 function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
   const [query, setQuery] = useState(initialQuery);
   const [data, setData] = useState<SearchData | null>(null);
+  const [dataQuery, setDataQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<SearchMode>("songs");
@@ -59,6 +65,7 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
         const body = await response.json();
         if (!response.ok) throw new Error(body?.error?.message ?? "Search is unavailable right now.");
         setData(body as SearchData);
+        setDataQuery(term);
         if (trackedQuery.current !== term) {
           trackedQuery.current = term;
           trackEvent({ type: "search", query: term });
@@ -78,7 +85,7 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
     playerActions.playTrack(toTrack(result, index), queue, index);
   };
   const directAudio = directAudioResult(query.trim());
-  const results = directAudio ? { tracks: [directAudio], artists: [], related: [] } : data;
+  const results = directAudio ? { tracks: [directAudio], artists: [], related: [] } : dataQuery === query.trim() ? data : null;
   const showingDirectAudio = Boolean(directAudio);
 
   return <>
@@ -90,7 +97,8 @@ function SearchExperienceResults({ initialQuery }: { initialQuery: string }) {
       {!showingDirectAudio && results?.notice && <p className="search-message" role="status">{results.notice}</p>}
       {!showingDirectAudio && !loading && !error && results?.tracks.length === 0 && <p className="search-message">No songs found. Try another spelling or artist.</p>}
       {showingDirectAudio && <p className="search-message" role="status">Direct audio plays in the background when your browser or APK supports background media.</p>}
-      <div className="track-list">{results?.tracks.map((result, index) => <div className="track-row search-track" key={result.ytId || result.id}><span className="track-index">{String(result.rank ?? index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(result.cover, result.ytId)})` }} /><span className="track-info"><strong>{result.title}</strong><span>{result.artist}{result.reason ? ` · ${result.reason}` : ""}{typeof result.score === "number" ? ` · ${Math.round(result.score)}% match` : ""}</span></span><span className="track-duration">{result.durationSec ? `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}` : "—"}</span>{result.ytId && <PlaylistPicker compact ytId={result.ytId} />}<button className="search-play" aria-label={`Play ${result.title}`} onClick={() => play(result, index, results?.tracks ?? [])}>▶</button></div>)}</div>
+      <div className="track-list">{results?.tracks.map((result, index) => <div className="track-row search-track" key={result.ytId || result.id}><span className="track-index">{String(result.rank ?? index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(result.cover, result.ytId)})` }} /><span className="track-info"><strong>{result.title}</strong><span><Link className="artist-name-link" href={artistHref(result.artist, result.artistId)}>{result.artist}</Link>{result.reason ? ` · ${result.reason}` : ""}</span></span><span className="track-duration">{result.durationSec ? `${Math.floor(result.durationSec / 60)}:${String(result.durationSec % 60).padStart(2, "0")}` : "—"}</span>{result.ytId && <PlaylistPicker compact ytId={result.ytId} />}<button className="search-play" aria-label={`Play ${result.title}`} onClick={() => play(result, index, results?.tracks ?? [])}>▶</button></div>)}</div>
+      {results?.artists.length ? <section className="section-block search-artist-profiles"><div className="section-heading"><div><div className="eyebrow muted">ARTIST PROFILES</div><h2>Artists in your search</h2></div></div><div className="artist-profile-grid">{results.artists.map((artist) => <Link className="artist-profile-card" href={artistHref(artist.name, artist.artistId)} key={artist.artistId || artist.id}><span style={artist.image ? { backgroundImage: `url(${artist.image})` } : undefined}>♫</span><strong>{artist.name}</strong><small>Open artist profile ↗</small></Link>)}</div></section> : null}
       {results?.related.map((shelf) => <div className="related-search" key={shelf.id}><div className="section-heading"><div><div className="eyebrow muted">A SMALL MUSICAL DETOUR</div><h2>{shelf.title}</h2></div></div><div className="related-grid">{shelf.items.map((result, index) => <button className="related-card" key={result.ytId} onClick={() => play(result, index, shelf.items)}><span style={{ backgroundImage: `url(${result.cover})` }} /><strong>{result.title}</strong><small>{result.artist}</small><em>{result.reason}</em></button>)}</div></div>)}
     </section>}
   </>;

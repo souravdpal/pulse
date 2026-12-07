@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 import re
 import unicodedata
 from difflib import SequenceMatcher
@@ -23,6 +22,8 @@ _LONG_QUERY = re.compile(r"\b(mix|playlist|live|compilation|full album|long vers
 _LONG_TITLE = re.compile(r"\b(mix|playlist|live|compilation|full album|1 hour|2 hours|study session|radio)\b", re.I)
 _SPOKEN_WORD = re.compile(r"\b(podcast|audiobook|interview|talk show|commentary|episode|news report|storytime|guided meditation|affirmations|sleep sounds|rain sounds|white noise|sound effects|healing frequencies|breathing exercise)\b", re.I)
 _TITLE_DECORATION = re.compile(r"\b(official (music )?video|official audio|lyrics? video|visuali[sz]er|lyric video|audio only|remaster(?:ed)?|4k|hd)\b", re.I)
+_QUERY_STOP_WORDS = {"a", "an", "the", "by", "song", "songs", "music", "track", "tracks", "audio", "official", "please", "play"}
+_DISCOVERY_WORDS = {"lofi", "chill", "ambient", "focus", "study", "workout", "relax", "party", "sad", "happy", "romantic", "rock", "pop", "jazz", "soul", "indie", "metal", "country", "classical", "punjabi", "hindi", "bollywood", "reggaeton", "afrobeats", "dance", "electronic", "rnb", "hip", "hop"}
 
 
 class _TimeoutSession(requests.Session):
@@ -40,7 +41,10 @@ class _TimeoutSession(requests.Session):
 def _normalize(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value.casefold())
     ascii_text = "".join(char for char in decomposed if not unicodedata.combining(char))
-    return " ".join(re.findall(r"[\w]+", ascii_text, flags=re.UNICODE))
+    words = re.findall(r"[\w]+", ascii_text, flags=re.UNICODE)
+    # Frequently mistyped when people search by voice or by artist name.
+    words = ["weeknd" if word == "weekend" else word for word in words]
+    return " ".join(words)
 
 
 def _similarity(left: str, right: str) -> float:
@@ -52,6 +56,9 @@ def _similarity(left: str, right: str) -> float:
 
 
 def _duration_seconds(value: Any) -> int | None:
+    if isinstance(value, (int, float)):
+        seconds = int(value)
+        return seconds if 0 < seconds <= 24 * 60 * 60 else None
     if not isinstance(value, str) or not re.fullmatch(r"\d{1,3}:\d{2}(?::\d{2})?", value):
         return None
     parts = [int(part) for part in value.split(":")]
@@ -75,6 +82,8 @@ def _views_count(value: Any) -> int:
 
 
 def _artist_fields(value: Any) -> tuple[str, str]:
+    if isinstance(value, str) and value.strip():
+        return value.strip(), ""
     if not isinstance(value, list):
         return "Unknown artist", ""
     names: list[str] = []
@@ -118,47 +127,47 @@ def _score_candidate(query: str, candidate: dict[str, Any], position: int, total
     title_score = _similarity(normalized_query, normalized_title)
     artist_score = _similarity(normalized_query, normalized_artist)
     combined_score = _similarity(normalized_query, _normalize(f"{clean_title} {artist}"))
-    query_words = set(normalized_query.split())
+    query_words = {word for word in normalized_query.split() if word not in _QUERY_STOP_WORDS}
     title_words = set(normalized_title.split())
-    result_words = title_words | set(normalized_artist.split())
-    title_overlap = len(query_words & title_words) / len(query_words) if query_words else 0.0
-    token_overlap = len(query_words & result_words) / len(query_words) if query_words else 0.0
+    artist_words = {word for word in normalized_artist.split() if word not in _QUERY_STOP_WORDS}
+    combined_words = title_words | artist_words
+    title_coverage = len(query_words & title_words) / len(query_words) if query_words else 0.0
+    artist_coverage = len(query_words & artist_words) / len(query_words) if query_words else 0.0
+    combined_coverage = len(query_words & combined_words) / len(query_words) if query_words else 0.0
     exact_title = bool(normalized_query and normalized_query == normalized_title)
-    exact_artist = bool(normalized_query and normalized_query == normalized_artist)
-    phrase_match = bool(normalized_query and (normalized_query in normalized_title or normalized_query in normalized_artist))
-    position_score = 1.0 - position / max(total, 1)
-    views = _views_count(candidate.get("views"))
-    popularity_score = min(1.0, math.log10(views + 10) / 9.0)
-    score = 100.0 * (
-        0.32 * title_score
-        + 0.22 * combined_score
-        + 0.20 * artist_score
-        + 0.14 * title_overlap
-        + 0.06 * token_overlap
-        + 0.04 * position_score
-        + 0.02 * popularity_score
-    )
+    exact_artist = bool(query_words and query_words == artist_words)
+    query_in_result = bool(normalized_query and (normalized_query in normalized_title or normalized_query in normalized_artist))
+    words = set(normalized_query.split())
+    discovery = bool(words) and words <= _DISCOVERY_WORDS.union(_QUERY_STOP_WORDS)
+
     if exact_title:
-        score += 22
-        reason = "Exact song title"
-    elif phrase_match and title_overlap >= 0.75:
-        score += 12
-        reason = "Strong title match"
-    elif exact_artist:
-        score += 18
-        reason = "Exact artist match"
-    elif artist_score >= 0.78:
-        reason = "Artist match"
-    elif title_score >= 0.82:
-        reason = "Title match"
-    elif title_overlap >= 0.65 and token_overlap >= 0.7:
-        reason = "Close title and artist match"
-    else:
-        reason = "Relevant YouTube Music result"
-    return round(score, 2), reason
+        return 100.0, "Exact title"
+    if exact_artist:
+        return 98.0, "Artist match"
+    if query_words and query_words <= combined_words and title_coverage > 0 and artist_coverage > 0:
+        return 96.0, "Title and artist match"
+    if query_in_result and (title_coverage >= 0.5 or artist_coverage >= 0.8):
+        return 91.0, "Strong title or artist match"
+    if combined_coverage >= 0.8 and combined_score >= 0.62:
+        return 84.0, "Strong match"
+    if combined_coverage >= 0.65 and combined_score >= 0.68:
+        return 73.0, "Likely match"
+    if discovery and position < 12:
+        return max(50.0, 68.0 - position * 1.5), "Related music"
+    if combined_coverage >= 0.5 and max(title_score, artist_score, combined_score) >= 0.78:
+        return 64.0, "Close match"
+    return 0.0, ""
 
 
-def _format_results(query: str, candidates: list[dict[str, Any]], limit: int, *, mixes: bool = False, show_explicit: bool = False) -> list[dict[str, Any]]:
+def _format_results(
+    query: str,
+    candidates: list[dict[str, Any]],
+    limit: int,
+    *,
+    mixes: bool = False,
+    show_explicit: bool = False,
+    artist_catalog: bool = False,
+) -> list[dict[str, Any]]:
     scored: list[tuple[float, int, dict[str, Any], str, str, str]] = []
     seen_ids: set[str] = set()
     seen_tracks: set[tuple[str, str]] = set()
@@ -176,10 +185,12 @@ def _format_results(query: str, candidates: list[dict[str, Any]], limit: int, *,
                 artist = re.sub(r"\s*[-|]\s*(topic|vevo)$", "", author.strip(), flags=re.I)
             elif " - " in title:
                 artist = title.split(" - ", 1)[0].strip() or artist
-        duration_seconds = _duration_seconds(candidate.get("duration"))
+        duration_seconds = _duration_seconds(candidate.get("duration") or candidate.get("duration_seconds") or candidate.get("durationSeconds"))
         if bool(candidate.get("isExplicit")) and not show_explicit:
             continue
-        if mixes:
+        if artist_catalog:
+            pass
+        elif mixes:
             if duration_seconds is not None and duration_seconds < 600 and not _LONG_TITLE.search(title):
                 continue
         elif not _LONG_QUERY.search(query):
@@ -193,6 +204,8 @@ def _format_results(query: str, candidates: list[dict[str, Any]], limit: int, *,
         seen_ids.add(video_id)
         seen_tracks.add(key)
         score, reason = _score_candidate(query, candidate, position, len(candidates))
+        if score < 50 and not artist_catalog:
+            continue
         scored.append((score, position, candidate, artist, artist_id, reason))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
@@ -214,7 +227,7 @@ def _format_results(query: str, candidates: list[dict[str, Any]], limit: int, *,
             "durationSeconds": _duration_seconds(duration),
             "thumbnail": _thumbnail(candidate.get("thumbnails")),
             "views": _views_count(candidate.get("views")),
-            "score": score,
+            "score": min(100.0, score),
             "rank": rank,
             "reason": reason,
             "explicit": bool(candidate.get("isExplicit")),
@@ -244,6 +257,58 @@ def find_youtube_music_tracks(
         _LOGGER.warning("YouTube Music search failed: %s", exc)
         return []
     return _format_results(cleaned, candidates, bounded, mixes=mixes, show_explicit=show_explicit)
+
+
+def find_youtube_artist_profile(artist_id: str, timeout_seconds: float = 3.0) -> dict[str, Any] | None:
+    """Fetch an artist's current songs and related artist profiles from YouTube Music."""
+    channel_id = " ".join(str(artist_id or "").split()).strip()
+    if not channel_id or len(channel_id) > 128:
+        return None
+    timeout = max(0.1, min(4.0, float(timeout_seconds)))
+    try:
+        ytmusic = YTMusic(requests_session=_TimeoutSession(timeout), language="en", location="US")
+        profile = ytmusic.get_artist(channel_id)
+        songs_section = profile.get("songs") or {}
+        songs = songs_section.get("results") or []
+        playlist_id = songs_section.get("browseId")
+        if isinstance(playlist_id, str) and playlist_id:
+            try:
+                playlist = ytmusic.get_playlist(playlist_id, limit=None)
+                full_tracks = playlist.get("tracks") or []
+                if full_tracks:
+                    songs = full_tracks
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                pass
+        name = str(profile.get("name") or "Artist").strip()
+        tracks = _format_results(name, songs, len(songs), show_explicit=False, artist_catalog=True)
+        related = []
+        for artist in (profile.get("related") or {}).get("results") or []:
+            if not isinstance(artist, dict):
+                continue
+            browse_id = artist.get("browseId")
+            title = str(artist.get("title") or artist.get("name") or "").strip()
+            if not title or not isinstance(browse_id, str):
+                continue
+            related.append({
+                "id": browse_id,
+                "name": title,
+                "thumbnail": _thumbnail(artist.get("thumbnails")),
+                "subscribers": artist.get("subscribers"),
+            })
+        return {
+            "artist": {
+                "id": channel_id,
+                "name": name,
+                "thumbnail": _thumbnail(profile.get("thumbnails")),
+                "description": str(profile.get("description") or ""),
+                "monthlyListeners": str(profile.get("monthlyListeners") or ""),
+            },
+            "tracks": tracks,
+            "relatedArtists": related[:12],
+        }
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        _LOGGER.warning("YouTube Music artist lookup failed: %s", exc)
+        return None
 
 
 def find_youtube_tracks(query: str, limit: int = 15, timeout_seconds: float = 5.0) -> list[dict[str, str]]:

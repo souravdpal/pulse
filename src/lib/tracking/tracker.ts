@@ -15,6 +15,7 @@ const queue: QueuedEvent[] = [];
 const listenedSeconds = new Map<string, number>();
 const sessionKey = "pulse:session";
 let sessionId = "";
+let profileReady = true;
 function getSessionId() {
   if (sessionId) return sessionId;
   try {
@@ -26,7 +27,7 @@ function getSessionId() {
 function deviceType() { return window.matchMedia("(max-width: 760px)").matches ? "mobile" : "desktop"; }
 
 export function trackEvent(event: ClientEvent) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !profileReady) return;
   const now = new Date();
   queue.push({
     ...event,
@@ -50,7 +51,7 @@ export function getListenedSeconds(trackId: string) {
 }
 
 export async function flushEvents(beacon = false) {
-  if (!queue.length || typeof window === "undefined") return;
+  if (!profileReady || !queue.length || typeof window === "undefined") return;
   const batch = queue.splice(0, 100);
   const body = JSON.stringify({ events: batch });
   if (beacon && navigator.sendBeacon) {
@@ -61,6 +62,16 @@ export async function flushEvents(beacon = false) {
     const response = await fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: beacon });
     if (!response.ok) queue.unshift(...batch);
   } catch { queue.unshift(...batch); }
+}
+
+export function setTrackingProfileReady(ready: boolean) {
+  profileReady = ready;
+  if (!ready) {
+    queue.length = 0;
+    listenedSeconds.clear();
+    sessionId = "";
+    try { sessionStorage.removeItem(sessionKey); } catch { /* Session storage is optional. */ }
+  }
 }
 
 if (typeof window !== "undefined") {

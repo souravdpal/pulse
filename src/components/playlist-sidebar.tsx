@@ -1,32 +1,40 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuthSession } from "@/components/auth-session-provider";
 
 type Playlist = { id: string; name: string; cover?: string | null; trackCount?: number };
 
 export function PlaylistSidebar() {
+  const { user, loading } = useAuthSession();
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [error, setError] = useState("");
+  const requestVersion = useRef(0);
 
   const refresh = useCallback(async () => {
+    const version = ++requestVersion.current;
     try {
       const response = await fetch("/api/playlists", { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data?.error?.message ?? "Playlists could not be loaded.");
-      setPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
-      setError("");
+      if (version === requestVersion.current) {
+        setPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
+        setError("");
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Playlists could not be loaded.");
+      if (version === requestVersion.current) setError(cause instanceof Error ? cause.message : "Playlists could not be loaded.");
     }
   }, []);
 
   useEffect(() => {
+    requestVersion.current += 1;
     const handleChange = () => void refresh();
-    queueMicrotask(handleChange);
+    setPlaylists([]);
+    if (!loading) queueMicrotask(handleChange);
     window.addEventListener("pulse:playlists-changed", handleChange);
     return () => window.removeEventListener("pulse:playlists-changed", handleChange);
-  }, [refresh]);
+  }, [refresh, user?.id, loading]);
 
   return <section className="sidebar-playlists" aria-label="Your playlists">
     <div className="side-label side-label-row">

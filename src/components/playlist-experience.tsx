@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { playerActions } from "@/lib/player/usePlayer";
 import { highQualityArtwork, type Track } from "@/lib/music";
 import { notifyPlaylistsChanged } from "@/lib/playlists/events";
+import { useAuthSession } from "@/components/auth-session-provider";
 
 type PlaylistTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number | null; cover: string };
 type Playlist = { id: string; name: string; kind: string };
@@ -15,21 +16,40 @@ function asTrack(track: PlaylistTrack): Track {
 }
 
 export function PlaylistExperience({ id }: { id: string }) {
+  const { user, loading: authLoading } = useAuthSession();
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
   const [tracks, setTracks] = useState<PlaylistTrack[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [curationNotice, setCurationNotice] = useState("");
+  const requestVersion = useRef(0);
   const refresh = useCallback(async () => {
+    const version = ++requestVersion.current;
     setError("");
     try {
       const response = await fetch(`/api/playlists/${encodeURIComponent(id)}`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data?.error?.message ?? "This playlist could not be loaded.");
-      setPlaylist(data.playlist); setTracks(data.tracks ?? []);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "This playlist could not be loaded."); }
-    finally { setLoading(false); }
+      if (version === requestVersion.current) { setPlaylist(data.playlist); setTracks(data.tracks ?? []); }
+    } catch (cause) {
+      if (version === requestVersion.current) setError(cause instanceof Error ? cause.message : "This playlist could not be loaded.");
+    } finally { if (version === requestVersion.current) setLoading(false); }
   }, [id]);
-  useEffect(() => { queueMicrotask(() => { void refresh(); }); }, [refresh]);
+  useEffect(() => {
+    requestVersion.current += 1;
+    setPlaylist(null);
+    setTracks([]);
+    setLoading(true);
+    if (authLoading) return;
+    queueMicrotask(() => { void refresh(); });
+    try {
+      const key = `pulse:playlist-curation:${id}`;
+      if (window.sessionStorage.getItem(key) === "personalized") {
+        setCurationNotice("AI was unavailable, so Pulse used your request and profile-ranked music to build this mix.");
+        window.sessionStorage.removeItem(key);
+      }
+    } catch { /* The playlist remains usable when session storage is unavailable. */ }
+  }, [id, refresh, user?.id, authLoading]);
 
   async function remove(track: PlaylistTrack) {
     const response = await fetch(`/api/playlists/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ytId: track.ytId }) });
@@ -40,5 +60,5 @@ export function PlaylistExperience({ id }: { id: string }) {
   }
 
   const queue = tracks.map(asTrack);
-  return <div className="playlist-experience"><section className="playlist-hero"><div className="playlist-art"><span>♫</span></div><div><div className="eyebrow muted">YOUR PLAYLIST · {tracks.length} TRACKS</div><h1>{playlist?.name ?? "Playlist"}</h1><p>A collection made for the songs you want to keep close.</p><div className="playlist-actions"><button className="feature-cta" disabled={!queue.length} onClick={() => playerActions.playTrack(queue[0], queue, 0, "playlist")}>Play playlist <span>▶</span></button><Link className="outline-button" href="/search">Add songs from search <span>↗</span></Link></div></div></section>{loading && <p className="search-message" role="status">Loading your songs…</p>}{error && <p className="search-message" role="alert">{error}</p>}{tracks.length ? <div className="track-list playlist-track-list">{tracks.map((track, index) => <div className="track-row playlist-row" key={track.ytId}><span className="track-index">{String(index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(track.cover, track.ytId)})` }} /><button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index, "playlist")}><strong>{track.title}</strong><span>{track.artist}</span></button><span className="track-duration">{track.durationSec ? `${Math.floor(track.durationSec / 60)}:${String(track.durationSec % 60).padStart(2, "0")}` : "—"}</span><button className="playlist-remove" aria-label={`Remove ${track.title}`} onClick={() => void remove(track)}>×</button></div>)}</div> : !loading && !error ? <div className="recommend-empty"><strong>This playlist is ready for your songs.</strong><span>Search for music and add it to this playlist.</span><Link className="feature-cta" href="/search">Find music <span>⌕</span></Link></div> : null}</div>;
+  return <div className="playlist-experience"><section className="playlist-hero"><div className="playlist-art"><span>♫</span></div><div><div className="eyebrow muted">YOUR PLAYLIST · {tracks.length} TRACKS</div><h1>{playlist?.name ?? "Playlist"}</h1><p>A collection made for the songs you want to keep close.</p><div className="playlist-actions"><button className="feature-cta" disabled={!queue.length} onClick={() => playerActions.playTrack(queue[0], queue, 0, "playlist")}>Play playlist <span>▶</span></button><Link className="outline-button" href="/search">Add songs from search <span>↗</span></Link></div></div></section>{curationNotice && <p className="search-message" role="status">{curationNotice}</p>}{loading && <p className="search-message" role="status">Loading your songs…</p>}{error && <p className="search-message" role="alert">{error}</p>}{tracks.length ? <div className="track-list playlist-track-list">{tracks.map((track, index) => <div className="track-row playlist-row" key={track.ytId}><span className="track-index">{String(index + 1).padStart(2, "0")}</span><span className="track-art" style={{ backgroundImage: `url(${highQualityArtwork(track.cover, track.ytId)})` }} /><button className="playlist-track-play" onClick={() => playerActions.playTrack(queue[index], queue, index, "playlist")}><strong>{track.title}</strong><span>{track.artist}</span></button><span className="track-duration">{track.durationSec ? `${Math.floor(track.durationSec / 60)}:${String(track.durationSec % 60).padStart(2, "0")}` : "—"}</span><button className="playlist-remove" aria-label={`Remove ${track.title}`} onClick={() => void remove(track)}>×</button></div>)}</div> : !loading && !error ? <div className="recommend-empty"><strong>This playlist is ready for your songs.</strong><span>Search for music and add it to this playlist.</span><Link className="feature-cta" href="/search">Find music <span>⌕</span></Link></div> : null}</div>;
 }

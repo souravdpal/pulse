@@ -3,8 +3,8 @@
 import { useEffect, useRef } from "react";
 import { getPlayerState, playerActions, type QueueSource } from "@/lib/player/usePlayer";
 import type { Track } from "@/lib/music";
+import { useAuthSession } from "@/components/auth-session-provider";
 
-const STORAGE_KEY = "pulse:resume";
 type ResumeRecord = {
   current: Track | null; queue: Track[]; index: number; positionSec: number; durationSec: number;
   volume: number; repeat: "off" | "all" | "one"; shuffle: boolean; queueSource: QueueSource; updatedAt: string;
@@ -20,15 +20,21 @@ function parseRecord(value: unknown): ResumeRecord | null {
   return { current: current as Track | null, queue: record.queue as Track[], index: record.index!, positionSec: Math.max(0, record.positionSec), durationSec: Math.max(0, Number(record.durationSec) || 0), volume: Math.max(0, Math.min(1, Number(record.volume) || 0)), repeat: record.repeat === "all" || record.repeat === "one" ? record.repeat : "off", shuffle: Boolean(record.shuffle), queueSource: record.queueSource === "playlist" ? "playlist" : "standard", updatedAt: record.updatedAt };
 }
 
-function localRecord(): ResumeRecord | null {
-  try { return parseRecord(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")); } catch { return null; }
-}
-
 export function ProgressSaver() {
+  const { user, loading: authLoading } = useAuthSession();
+  const storageKey = user ? `pulse:resume:${user.id}` : null;
   const lastServerSave = useRef(0);
+  const previousProfile = useRef<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     let cancelled = false;
+    const profile = user?.id ?? "anonymous";
+    if (previousProfile.current !== null && previousProfile.current !== profile) {
+      playerActions.clear();
+      lastServerSave.current = 0;
+    }
+    previousProfile.current = profile;
     const restore = (record: ResumeRecord) => {
       let current = record.current;
       let index = record.index;
@@ -43,7 +49,10 @@ export function ProgressSaver() {
       playerActions.setModes({ repeat: record.repeat, shuffle: record.shuffle });
       playerActions.setVolume(record.volume);
     };
-    const local = localRecord();
+    let local: ResumeRecord | null = null;
+    if (storageKey) {
+      try { local = parseRecord(JSON.parse(localStorage.getItem(storageKey) ?? "null")); } catch { /* Local resume is optional. */ }
+    }
     if (local) restore(local);
     void fetch("/api/progress", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((body) => {
       if (cancelled || !body?.progress) return;
@@ -55,9 +64,10 @@ export function ProgressSaver() {
       if (serverRecord && Date.parse(serverRecord.updatedAt) >= localTime) restore(serverRecord);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, []);
+  }, [authLoading, storageKey]);
 
   useEffect(() => {
+    if (authLoading) return;
     const snapshot = (): ResumeRecord => {
       const current = getPlayerState();
       return { current: current.current, queue: current.queue, index: current.index, positionSec: current.position, durationSec: current.duration, volume: current.volume, repeat: current.repeat, shuffle: current.shuffle, queueSource: current.queueSource, updatedAt: new Date().toISOString() };
@@ -71,15 +81,15 @@ export function ProgressSaver() {
     const saveLocal = () => {
       const record = snapshot();
       if (!record.current) return;
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch { /* Storage can be disabled or full. */ }
+      if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(record)); } catch { /* Storage can be disabled or full. */ }
       if (Date.now() - lastServerSave.current >= 10_000) sendServer(record);
     };
     const timer = window.setInterval(saveLocal, 2000);
-    const flushBeacon = () => { const record = snapshot(); try { localStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch { /* Ignore storage failures while closing. */ } sendServer(record, true); };
+    const flushBeacon = () => { const record = snapshot(); if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(record)); } catch { /* Ignore storage failures while closing. */ } sendServer(record, true); };
     const visibility = () => { if (document.visibilityState === "hidden") flushBeacon(); };
     window.addEventListener("pagehide", flushBeacon);
     document.addEventListener("visibilitychange", visibility);
     return () => { window.clearInterval(timer); window.removeEventListener("pagehide", flushBeacon); document.removeEventListener("visibilitychange", visibility); };
-  }, []);
+  }, [authLoading, storageKey]);
   return null;
 }

@@ -32,6 +32,7 @@ export function PlayerEngine() {
     const unsubscribe = events.map((event) => provider.on(event, (value) => {
       if (event === "ready") playerActions.setVolume(getPlayerState().volume);
       else if (event === "playing") {
+        if (!getPlayerState().current) return;
         playerActions.updateStatus("playing");
         const trackId = getPlayerState().current?.ytId;
         if (trackId) {
@@ -46,7 +47,7 @@ export function PlayerEngine() {
           lastTick.current = Date.now();
         }
       }
-      else if (event === "paused") playerActions.updateStatus("paused");
+      else if (event === "paused") { if (getPlayerState().current) playerActions.updateStatus("paused"); }
       else if (event === "buffering") playerActions.updateStatus("buffering");
       else if (event === "error") {
         playerActions.updateStatus("error");

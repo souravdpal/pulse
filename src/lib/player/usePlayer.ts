@@ -17,6 +17,7 @@ let radioLoading = false;
 const setState = (next: Partial<PlayerState>) => { state = { ...state, ...next }; subscribers.forEach((subscriber) => subscriber()); };
 
 export const playerActions = {
+  clear() { provider?.pause(); setState({ ...initial, volume: state.volume }); },
   attach(nextProvider: PlaybackProvider) { provider = nextProvider; },
   detach(oldProvider: PlaybackProvider) { if (provider === oldProvider) provider = null; },
   playTrack(track: Track, queue: Track[] = [track], index = 0, queueSource: QueueSource = "standard") {

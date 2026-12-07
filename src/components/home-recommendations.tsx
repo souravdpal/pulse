@@ -53,15 +53,20 @@ function RecommendedPlaylistCard({ shelf }: { shelf: Shelf }) {
 
 function RecommendationShelf({ shelf }: { shelf: Shelf }) {
   const queue = shelf.items.map(asTrack);
-  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "similar-listeners" ? "A LIGHT COMMUNITY SIGNAL" : "PERSONALIZED FOR YOU"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <button className="recommend-card" key={`${shelf.id}-${item.ytId}`} onClick={() => playerActions.playTrack(queue[index], queue, index)}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong><small>{item.artist}</small><em>{item.reason ?? "From your listening"}</em></button>)}</div></section>;
+  return <section className="section-block recommendation-shelf"><div className="section-heading"><div><div className="eyebrow muted">{shelf.id === "recent" ? "PICK UP WHERE YOU LEFT OFF" : shelf.id === "discover" ? "A STARTING POINT" : "YOUR LISTENING, YOUR MIX"}</div><h2>{shelf.title}</h2>{shelf.description && <p className="mix-description">{shelf.description}</p>}</div></div><div className="recommend-grid">{shelf.items.map((item, index) => <button className="recommend-card" key={`${shelf.id}-${item.ytId}`} onClick={() => playerActions.playTrack(queue[index], queue, index)}><span className="recommend-cover" style={{ backgroundImage: `url(${highQualityArtwork(item.cover,item.ytId)})` }}><i>▶</i></span><strong>{item.title}</strong><small>{item.artist}</small><em>{item.reason ?? "From your listening"}</em></button>)}</div></section>;
 }
 
 export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discovery" }) {
+  const { user, loading: authLoading } = useAuthSession();
   const [feed, setFeed] = useState<FeedData>({ shelves: [], recent: [], liked: [] });
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setFeed({ shelves: [], recent: [], liked: [] });
+    setMessage("");
+    if (authLoading) return () => { active = false; };
     const requests = [fetch("/api/recommend?mode=home", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Recommendations are warming up."); return body; })];
     if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
     void Promise.allSettled(requests).then((results) => {
@@ -73,7 +78,7 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
       if (library?.status === "fulfilled") setFeed((current) => ({ ...current, recent: (library.value.recent ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })), liked: (library.value.liked ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })) }));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [mode]);
+  }, [mode, user?.id, authLoading]);
 
   if (loading) return <div className="feed-loading" role="status"><div /><div /><div /></div>;
   const activityShelves = mode === "home" ? [

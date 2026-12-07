@@ -41,7 +41,7 @@ export async function GET(request: Request) {
     }
     const isHome = params.get("mode") === "home";
     if (isHome) {
-      const [cached] = await sql`SELECT payload FROM recommendation_cache WHERE user_id=${userId}::uuid AND mode='home' AND expires_at>now() LIMIT 1`;
+      const [cached] = await sql`SELECT payload FROM recommendation_cache WHERE user_id=${userId}::uuid AND mode='home-personal-v2' AND expires_at>now() LIMIT 1`;
       if (cached?.payload) {
         const payload = cached.payload as { shelves?: Array<{ items?: Array<{ ytId: string }> }> };
         const seen = new Set<string>();
@@ -53,7 +53,7 @@ export async function GET(request: Request) {
             return true;
           }),
         })).filter((shelf) => shelf.items.length > 0);
-        return NextResponse.json({ ...payload, shelves }, { headers: { "Cache-Control": "private, max-age=60" } });
+        return NextResponse.json({ ...payload, shelves }, { headers: { "Cache-Control": "private, no-store" } });
       }
     }
     const [preferences] = await sql`SELECT allow_long_mixes, show_explicit FROM user_settings WHERE user_id=${userId}::uuid`;
@@ -95,41 +95,6 @@ export async function GET(request: Request) {
         ORDER BY COALESCE(t.view_count, 0) DESC, t.created_at DESC LIMIT 16
       `,
       sql`
-        WITH mine AS (
-          SELECT track_id, GREATEST(score,0)::real AS taste_weight
-          FROM user_track_stats
-          WHERE user_id=${userId}::uuid AND score>0 AND (plays>0 OR score>=4)
-          ORDER BY score DESC LIMIT 10
-        ), similar_listeners AS (
-          SELECT other.user_id,
-            SUM(LEAST(mine.taste_weight,other.score))::real AS similarity,
-            COUNT(DISTINCT mine.track_id)::integer AS shared_tracks
-          FROM mine JOIN user_track_stats other ON other.track_id=mine.track_id
-          WHERE other.user_id<>${userId}::uuid AND other.score>0
-          GROUP BY other.user_id
-          HAVING COUNT(DISTINCT mine.track_id)>=2
-          ORDER BY similarity DESC LIMIT 120
-        ), candidates AS (
-          SELECT other.track_id, COUNT(DISTINCT other.user_id)::integer AS listener_count,
-            SUM(listeners.similarity * GREATEST(other.score,0))::real AS community_score
-          FROM similar_listeners listeners JOIN user_track_stats other ON other.user_id=listeners.user_id
-          WHERE other.score>=1 AND other.skips<2
-            AND NOT EXISTS (SELECT 1 FROM mine WHERE mine.track_id=other.track_id)
-          GROUP BY other.track_id
-          HAVING COUNT(DISTINCT other.user_id)>=2
-        )
-        SELECT t.id::text AS id,t.yt_video_id,t.title,COALESCE(a.name,'Various artists') AS artist,
-          t.duration_sec,t.thumbnail_url,t.genre,
-          LEAST(100,(candidates.community_score / GREATEST(candidates.listener_count,1) + LEAST(30,candidates.listener_count*3)))::real AS score
-        FROM candidates JOIN tracks t ON t.id=candidates.track_id
-        LEFT JOIN artists a ON a.id=t.artist_id
-        WHERE t.is_playable=true AND t.duration_sec BETWEEN 45 AND 599
-          AND (${showExplicit} OR t.is_explicit=false)
-          AND t.title !~* '(mix|playlist|live|compilation|full album|radio|podcast|audiobook|interview|episode|meditation)'
-        ORDER BY candidates.community_score DESC,candidates.listener_count DESC
-        LIMIT 16
-      `,
-      sql`
         SELECT t.title,COALESCE(a.name,'') AS artist
         FROM user_track_stats stats JOIN tracks t ON t.id=stats.track_id
         LEFT JOIN artists a ON a.id=t.artist_id
@@ -140,8 +105,7 @@ export async function GET(request: Request) {
     const artistRows = resultSets[0] as unknown as TrackRow[];
     const genreRows = resultSets[1] as unknown as TrackRow[];
     let popularRows = resultSets[2] as unknown as TrackRow[];
-    const communityRows = resultSets[3] as unknown as TrackRow[];
-    const tasteRows = resultSets[4] as unknown as Array<{ title: string; artist: string }>;
+    const tasteRows = resultSets[3] as unknown as Array<{ title: string; artist: string }>;
 
     if (popularRows.length === 0) {
       const discovery = await searchYouTubeMusic("new music hits", 16);
@@ -178,18 +142,19 @@ export async function GET(request: Request) {
     }
 
     const dedupe = (rows: TrackRow[]) => [...new Map(rows.map((row) => [row.yt_video_id, row])).values()];
-    const mixCandidates = dedupe([...artistRows, ...genreRows, ...communityRows, ...popularRows]);
+    const personalRows = dedupe([...artistRows, ...genreRows]);
+    // Popularity is only a cold-start source. Once this profile has taste
+    // signals, its mixes are drawn exclusively from its own affinity rows.
+    const mixCandidates = personalRows.length ? personalRows : dedupe(popularRows);
     const taste = {
       artists: [...new Set(artistRows.map((row) => row.artist).filter((artist) => artist && artist !== "Various artists"))].slice(0, 8),
-      genres: [...new Set([...genreRows.map((row) => row.genre), ...popularRows.map((row) => row.genre)].filter((genre): genre is string => Boolean(genre)))].slice(0, 8),
+      genres: [...new Set(personalRows.map((row) => row.genre).filter((genre): genre is string => Boolean(genre)))].slice(0, 8),
       liked: tasteRows.slice(0, 8).map((row) => `${row.title} — ${row.artist}`),
     };
     const rankedMix = await rerankForTaste(taste, mixCandidates);
     const mixName = await nameMix({ ...taste, tracks: rankedMix.slice(0, 10).map((row) => ({ title: row.title, artist: row.artist })) });
     const fallbackName = taste.artists.length || taste.genres.length ? "Your listening mix" : "A first mix to explore";
-    const mixItems = rankedMix.slice(0, 12).map((row) => format(row, communityRows.some((candidate) => candidate.yt_video_id === row.yt_video_id)
-      ? "A few listeners with a similar rotation played this too — an exploratory pick"
-      : "Picked from your artists, genres, and listening history"));
+    const mixItems = rankedMix.slice(0, 12).map((row) => format(row, "Picked from your artists, genres, and listening history"));
     const seenRecommendations = new Set(mixItems.map((item) => item.ytId));
     const freshItems = (rows: TrackRow[], reason: string) => dedupe(rows)
       .filter((row) => !seenRecommendations.has(row.yt_video_id))
@@ -200,20 +165,18 @@ export async function GET(request: Request) {
       });
     const artistItems = freshItems(artistRows, "Based on artists you return to");
     const genreItems = freshItems(genreRows, "Based on styles in your listening");
-    const communityItems = freshItems(communityRows, "A light community signal, not a sure thing");
-    const discoveryItems = freshItems(popularRows, "Popular discovery, picked for a short song mix");
+    const discoveryItems = personalRows.length ? [] : freshItems(popularRows, "A fresh starting point while your listening builds");
     const shelves = [
       ...(mixItems.length ? [{ id: "your-mix", title: mixName?.name ?? fallbackName, description: mixName?.description ?? "A small, evolving mix shaped by songs you return to and artists you explore.", items: mixItems }] : []),
       { id: "artists", title: "More from artists you play", items: artistItems },
       { id: "genres", title: "More in your sound", items: genreItems },
-      { id: "similar-listeners", title: "Listeners with a similar rotation also played", items: communityItems },
-      { id: "discover", title: "New paths from YouTube Music", items: discoveryItems },
+      { id: "discover", title: "A place to start", items: discoveryItems },
     ].filter((shelf) => shelf.items.length > 0);
     const payload = { shelves };
     if (isHome) await sql`INSERT INTO recommendation_cache (user_id,mode,payload,expires_at)
-      VALUES (${userId}::uuid,'home',${JSON.stringify(payload)}::jsonb,now()+interval '30 minutes')
+      VALUES (${userId}::uuid,'home-personal-v2',${JSON.stringify(payload)}::jsonb,now()+interval '30 minutes')
       ON CONFLICT (user_id,mode) DO UPDATE SET payload=EXCLUDED.payload,expires_at=EXCLUDED.expires_at`;
-    return NextResponse.json(payload, { headers: { "Cache-Control": "private, max-age=60" } });
+    return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Recommendation load failed:", error instanceof Error ? error.message : "database error");
     try {

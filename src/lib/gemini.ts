@@ -17,7 +17,7 @@ export function isAiConfigured() {
   return Boolean(process.env.NEON_AI_GATEWAY_BASE_URL?.trim() && process.env.NEON_AI_GATEWAY_TOKEN?.trim()) || apiKeys().length > 0;
 }
 
-async function withNeonGatewayJson(input: unknown, instructions: string): Promise<unknown | null> {
+async function withNeonGatewayJson(input: unknown, instructions: string, timeoutMs = 12_000): Promise<unknown | null> {
   const baseUrl = process.env.NEON_AI_GATEWAY_BASE_URL?.trim().replace(/\/+$/, "");
   const token = process.env.NEON_AI_GATEWAY_TOKEN?.trim();
   if (!baseUrl || !token) return null;
@@ -32,7 +32,7 @@ async function withNeonGatewayJson(input: unknown, instructions: string): Promis
         temperature: 0.2,
         max_tokens: 1200,
       }),
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: "no-store",
     });
     if (!response.ok) {
@@ -50,18 +50,18 @@ async function withNeonGatewayJson(input: unknown, instructions: string): Promis
   }
 }
 
-async function withKeyFallback<T>(url: string, body: unknown, read: (response: Response) => Promise<T | null>) {
+async function withKeyFallback<T>(url: string, body: unknown, read: (response: Response) => Promise<T | null>, options: { timeoutMs?: number; maxAttempts?: number } = {}) {
   const keys = apiKeys();
   if (!keys.length) return null;
   const start = preferredKey % keys.length;
-  for (let offset = 0; offset < keys.length; offset += 1) {
+  for (let offset = 0; offset < Math.min(keys.length, options.maxAttempts ?? keys.length); offset += 1) {
     const index = (start + offset) % keys.length;
     try {
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": keys[index] },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(4_500),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 4_500),
         cache: "no-store",
       });
       if (response.ok) {
@@ -174,7 +174,7 @@ export async function nameMix(input: { artists: string[]; genres: string[]; trac
 }
 
 export async function generatePlaylistMix(input: { prompt: string; count: number; candidates: PlaylistCandidate[] }) {
-  if (!isAiConfigured() || input.candidates.length < 4) return null;
+  if (input.candidates.length < 4) return null;
   const candidates = input.candidates.slice(0, 100);
   const instructions = "Create a music playlist matching the listener's request. Select only track IDs from available_tracks; never invent, modify, or repeat IDs. Prefer a coherent mood while balancing familiar and varied artists. Return a short original playlist name and one concise description grounded in these tracks. Return only valid JSON with name, description, and track_ids.";
   const inputValue = { prompt: input.prompt, requested_tracks: input.count, available_tracks: candidates.map(({ id, title, artist, genre }) => ({ id, title, artist, genre })) };
@@ -187,28 +187,59 @@ export async function generatePlaylistMix(input: { prompt: string; count: number
     const trackIds = Array.isArray(parsed.track_ids)
       ? [...new Set(parsed.track_ids.filter((id): id is string => typeof id === "string" && allowed.has(id)))].slice(0, input.count)
       : [];
-    return name.length >= 2 && description && trackIds.length >= 4 ? { name, description, trackIds } : null;
+    return name.length >= 2 && description && trackIds.length >= 4 ? { name, description, trackIds, curation: "ai" as const } : null;
   };
-  const gatewayResponse = await withNeonGatewayJson(inputValue, instructions);
-  const gatewaySelection = parseSelection(gatewayResponse);
-  if (gatewaySelection) return gatewaySelection;
-  if (!apiKeys().length) return null;
-  const generated = await withKeyFallback(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(process.env.GEMINI_TEXT_MODEL || "gemini-3-flash")}:generateContent`,
-    {
-      contents: [{ role: "user", parts: [{ text: `${instructions}\n\nPlaylist request and available tracks:\n${JSON.stringify(inputValue)}` }] }],
-      generationConfig: { responseMimeType: "application/json" },
-    },
-    async (value) => {
-      const body = await value.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-      const text = body.candidates?.flatMap((candidate) => candidate.content?.parts ?? []).map((part) => part.text ?? "").join("");
-      if (!text) return null;
-      try {
-        return JSON.parse(text) as unknown;
-      } catch {
-        return null;
-      }
-    },
-  );
-  return parseSelection(generated);
+  if (isAiConfigured()) {
+    const gatewayResponse = await withNeonGatewayJson(inputValue, instructions, 3_000);
+    const gatewaySelection = parseSelection(gatewayResponse);
+    if (gatewaySelection) return gatewaySelection;
+    const generated = await withKeyFallback(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(process.env.GEMINI_TEXT_MODEL || "gemini-3-flash")}:generateContent`,
+      {
+        contents: [{ role: "user", parts: [{ text: `${instructions}\n\nPlaylist request and available tracks:\n${JSON.stringify(inputValue)}` }] }],
+        generationConfig: { responseMimeType: "application/json" },
+      },
+      async (value) => {
+        const body = await value.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        const text = body.candidates?.flatMap((candidate) => candidate.content?.parts ?? []).map((part) => part.text ?? "").join("");
+        if (!text) return null;
+        try { return JSON.parse(text) as unknown; } catch { return null; }
+      },
+      { timeoutMs: 3_000, maxAttempts: 1 },
+    );
+    const selection = parseSelection(generated);
+    if (selection) return selection;
+  }
+
+  // Keep playlist creation useful when model credentials, access, or credits are unavailable.
+  // Candidates have already been selected using only this user's listening profile.
+  const words = input.prompt.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const stop = new Set(["make", "me", "a", "an", "the", "for", "with", "some", "playlist", "songs", "song", "music", "my", "to", "of", "and", "in", "on"]);
+  const tokens = [...new Set(words.filter((word) => word.length > 2 && !stop.has(word)))];
+  const scored = candidates.map((candidate, index) => {
+    const text = `${candidate.title} ${candidate.artist} ${candidate.genre ?? ""}`.toLowerCase();
+    const match = tokens.reduce((total, token) => total + (text.includes(token) ? 18 : 0), 0);
+    return { candidate, index, score: (Number(candidate.score) || 0) + match };
+  }).sort((a, b) => b.score - a.score || a.index - b.index);
+  const chosen: typeof scored = [];
+  const artists = new Set<string>();
+  for (const item of scored) {
+    const artist = item.candidate.artist.toLowerCase();
+    if (artists.has(artist)) continue;
+    chosen.push(item); artists.add(artist);
+    if (chosen.length >= input.count) break;
+  }
+  if (chosen.length < Math.min(4, input.count)) {
+    for (const item of scored) {
+      if (!chosen.some((selected) => selected.candidate.id === item.candidate.id)) chosen.push(item);
+      if (chosen.length >= Math.min(input.count, candidates.length)) break;
+    }
+  }
+  const name = input.prompt.trim().replace(/[.!?]+$/g, "").replace(/\s+/g, " ").slice(0, 54);
+  return {
+    name: name.length >= 2 ? name[0].toUpperCase() + name.slice(1) : "Your personal mix",
+    description: "Picked from your request and your personal music profile.",
+    trackIds: chosen.slice(0, input.count).map(({ candidate }) => candidate.id),
+    curation: "personalized" as const,
+  };
 }

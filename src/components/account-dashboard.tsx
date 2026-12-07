@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AccountSignOut } from "@/components/account-sign-out";
+import { useAuthSession } from "@/components/auth-session-provider";
 
 type Preference = { autoplay: boolean; allowLongMixes: boolean; showExplicit: boolean; updatedAt?: string };
 type Profile = {
@@ -23,25 +24,38 @@ function syncLabel(value: string | null) {
 }
 
 export function AccountDashboard({ name, email }: { name: string; email: string }) {
+  const { user, loading: authLoading } = useAuthSession();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
+  const requestVersion = useRef(0);
   const stat = (value: number | undefined) => loading ? "…" : error ? "—" : value ?? 0;
 
   const refresh = useCallback(async () => {
+    const version = ++requestVersion.current;
     setError("");
     try {
       const response = await fetch("/api/profile", { cache: "no-store" });
       const body = await response.json();
       if (!response.ok) throw new Error(body?.error?.message ?? "Account data could not be loaded.");
-      if (body.profile) setProfile(body.profile as Profile);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Account data could not be loaded."); }
-    finally { setLoading(false); }
+      if (version === requestVersion.current && body.profile) setProfile(body.profile as Profile);
+    } catch (cause) {
+      if (version === requestVersion.current) setError(cause instanceof Error ? cause.message : "Account data could not be loaded.");
+    } finally { if (version === requestVersion.current) setLoading(false); }
   }, []);
 
-  useEffect(() => { queueMicrotask(() => { void refresh(); }); }, [refresh]);
+  useEffect(() => {
+    requestVersion.current += 1;
+    setProfile(null);
+    setLoading(true);
+    setError("");
+    if (!authLoading) queueMicrotask(() => { void refresh(); });
+  }, [refresh, user?.id, authLoading]);
+
+  const displayName = user?.displayName ?? name;
+  const displayEmail = user?.email ?? email;
 
   async function updatePreference<K extends keyof Preference>(key: K, value: Preference[K]) {
     const previous = profile?.settings;
@@ -76,8 +90,8 @@ export function AccountDashboard({ name, email }: { name: string; email: string 
 
   return <div className="account-dashboard">
     <section className="account-hero-card">
-      <div className="account-avatar">{initials(name)}</div>
-      <div className="account-hero-copy"><div className="eyebrow">YOUR ACCOUNT</div><h1>{name ? `Good to have you, ${name}.` : "Listening with you."}</h1><p>Your music, saved to one personal profile.</p></div>
+      <div className="account-avatar">{initials(displayName)}</div>
+      <div className="account-hero-copy"><div className="eyebrow">YOUR ACCOUNT</div><h1>{displayName ? `Good to have you, ${displayName}.` : "Listening with you."}</h1><p>Your music, saved to one personal profile.</p></div>
       <span className="account-status"><i /> Signed in</span>
     </section>
 
@@ -111,7 +125,7 @@ export function AccountDashboard({ name, email }: { name: string; email: string 
     </div>
 
     <section className="account-panel account-data-panel">
-      <div><div className="eyebrow muted">ACCOUNT &amp; DATA</div><h2>Keep your library with you.</h2><p>{email}</p></div>
+      <div><div className="eyebrow muted">ACCOUNT &amp; DATA</div><h2>Keep your library with you.</h2><p>{displayEmail}</p></div>
       <div className="account-data-actions"><a className="outline-button" href="/api/profile?export=1">Export my data</a><button className="outline-button danger-button" disabled={busy === "delete"} onClick={() => void deleteHistory()}>{busy === "delete" ? "Clearing…" : "Delete listening history"}</button><AccountSignOut /></div>
     </section>
   </div>;

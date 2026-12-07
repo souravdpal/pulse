@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { authClient } from "@/lib/auth/client";
+import { setTrackingProfileReady } from "@/lib/tracking/tracker";
 
 export type CurrentUser = { id: string; displayName: string; email: string };
 type AuthContextValue = { user: CurrentUser | null; loading: boolean; refresh: () => Promise<void> };
@@ -16,6 +17,8 @@ export function AuthSessionProvider({ children }: { children: React.ReactNode })
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
+    setLoading(true);
+    setTrackingProfileReady(false);
     try {
       const { data } = await authClient.getSession();
       const current = data?.user;
@@ -26,7 +29,7 @@ export function AuthSessionProvider({ children }: { children: React.ReactNode })
       } : null);
     } catch {
       setUser(null);
-    } finally { setLoading(false); }
+    } finally { setLoading(false); setTrackingProfileReady(true); }
   }, []);
 
   useEffect(() => {

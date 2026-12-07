@@ -42,7 +42,7 @@ async function ingest(request: Request) {
     const events = parsed.data.events.map((event) => {
       const bucket = Math.floor(event.ts / 5000);
       const eventIdentity = event.trackId ?? event.query ?? "";
-      const dedupeKey = createHash("sha256").update(`${event.sessionId}|${event.type}|${eventIdentity}|${bucket}`).digest("hex");
+      const dedupeKey = createHash("sha256").update(`${userId}|${event.sessionId}|${event.type}|${eventIdentity}|${bucket}`).digest("hex");
       return {
         ...event,
         user_id: userId,

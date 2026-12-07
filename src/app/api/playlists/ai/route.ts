@@ -3,7 +3,7 @@ import { z } from "zod";
 import { connection } from "next/server";
 import { db } from "@/lib/db";
 import { getAnonymousUser } from "@/lib/anonymous-user";
-import { generatePlaylistMix, isAiConfigured } from "@/lib/gemini";
+import { generatePlaylistMix } from "@/lib/gemini";
 
 const requestSchema = z.object({
   prompt: z.string().trim().min(8).max(240),
@@ -20,7 +20,6 @@ export async function POST(request: Request) {
   }
   const parsed = requestSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: { code: "INVALID_PLAYLIST_PROMPT", message: "Describe a mood or moment in 8 to 240 characters." } }, { status: 400 });
-  if (!isAiConfigured()) return NextResponse.json({ error: { code: "AI_NOT_CONFIGURED", message: "AI is not configured yet. Run `neon deploy --env .env.local` to pull the branch gateway credentials (prepaid AI credits are required), or configure a server-side Gemini key." } }, { status: 503 });
   if (!process.env.DATABASE_URL) return NextResponse.json({ error: { code: "DATABASE_UNAVAILABLE", message: "Saving an AI playlist requires the music library database." } }, { status: 503 });
 
   try {
@@ -80,7 +79,7 @@ export async function POST(request: Request) {
     if (!playlist || playlist.trackCount < 4) {
       return NextResponse.json({ error: { code: "PLAYLIST_SAVE_FAILED", message: "The AI mix could not be saved with enough playable songs." } }, { status: 503 });
     }
-    return NextResponse.json({ playlist, description: mix.description }, { status: 201 });
+    return NextResponse.json({ playlist, description: mix.description, curation: mix.curation }, { status: 201 });
   } catch (error) {
     console.error("AI playlist creation failed:", error instanceof Error ? error.message : "database error");
     return NextResponse.json({ error: { code: "PLAYLIST_CREATE_FAILED", message: "This AI playlist could not be created." } }, { status: 503 });

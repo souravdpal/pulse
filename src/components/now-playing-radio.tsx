@@ -10,7 +10,7 @@ import { TrackContextMenu } from "@/components/track-context-menu";
 type RadioTrack = { id: string; ytId: string; title: string; artist: string; durationSec: number; cover: string; reason: string; genre?: string | null };
 function asTrack(item: RadioTrack, index: number): Track {
   const seconds = item.durationSec || 0;
-  return { id: item.id, ytId: item.ytId, title: item.title, artist: item.artist, album: item.genre ?? "Pulse Radio", duration: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: item.cover };
+  return { id: item.id, ytId: item.ytId || undefined, title: item.title, artist: item.artist, album: item.genre ?? "Pulse Radio", duration: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: item.cover };
 }
 
 export function NowPlayingRadio() {
@@ -20,6 +20,7 @@ export function NowPlayingRadio() {
   const [loading, setLoading] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [error, setError] = useState("");
+  const [resolvingKey, setResolvingKey] = useState("");
   const sentinel = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
@@ -43,11 +44,11 @@ export function NowPlayingRadio() {
         if (!response.ok) throw new Error(data?.error?.message ?? "Recommendations are taking a moment.");
         const found = (data.shelves ?? []).flatMap((shelf: { items?: RadioTrack[] }) => shelf.items ?? []).slice(0, 16);
         if (requestId !== requestIdRef.current) return;
-        setTracks((prior) => reset ? found : [...prior, ...found.filter((track: RadioTrack) => !prior.some((old) => old.ytId === track.ytId))]);
+        setTracks((prior) => reset ? found : [...prior, ...found.filter((track: RadioTrack) => !prior.some((old) => (old.ytId || old.id) === (track.ytId || track.id)))]);
         setHasMore(false);
         return;
       }
-      const excluded = reset ? [] : tracks.map((track) => track.ytId).slice(-100);
+      const excluded = reset ? [] : tracks.map((track) => track.ytId).filter(Boolean).slice(-100);
       const params = new URLSearchParams({ seed: seedId, cursor: String(page) });
       if (seedTitle) params.set("title", seedTitle);
       if (seedArtist) params.set("artist", seedArtist);
@@ -58,7 +59,7 @@ export function NowPlayingRadio() {
       if (!response.ok) throw new Error(data?.error?.message ?? "Recommendations are taking a moment.");
       const found = (data.tracks ?? []) as RadioTrack[];
       if (requestId !== requestIdRef.current) return;
-      setTracks((prior) => reset ? found : [...prior, ...found.filter((track) => !prior.some((old) => old.ytId === track.ytId))]);
+      setTracks((prior) => reset ? found : [...prior, ...found.filter((track) => !prior.some((old) => (old.ytId || old.id) === (track.ytId || track.id)))]);
       setCursor(page + 1);
       setHasMore(Boolean(data.hasMore && found.length));
     } catch (cause) {
@@ -89,6 +90,37 @@ export function NowPlayingRadio() {
     return () => observer.disconnect();
   }, [cursor, hasMore, loading, load]);
 
+  async function playSuggestion(item: RadioTrack, index: number) {
+    const itemKey = item.ytId || item.id;
+    let resolvedTrack = asTrack(item, index);
+    if (!resolvedTrack.ytId) {
+      setResolvingKey(itemKey);
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(`${item.title} ${item.artist}`)}&limit=3`, { cache: "no-store" });
+        const data = await res.json();
+        const match = (data?.tracks ?? [])[0] as { id?: string; ytId?: string; durationSec?: number; image?: string } | undefined;
+        if (!match?.ytId) {
+          setError(`Could not find playable audio for "${item.title}".`);
+          return;
+        }
+        resolvedTrack = { ...resolvedTrack, id: match.id || resolvedTrack.id, ytId: match.ytId, image: resolvedTrack.image || match.image || "" };
+      } catch {
+        setError(`Could not load "${item.title}" right now.`);
+        return;
+      } finally {
+        setResolvingKey("");
+      }
+    }
+    try {
+      const key = "pulse:hidden-recommendations";
+      const old = JSON.parse(localStorage.getItem(key) ?? "[]");
+      if (resolvedTrack.ytId) localStorage.setItem(key, JSON.stringify([...new Set([...old, resolvedTrack.ytId])].slice(-500)));
+    } catch { /* Radio still updates in this session. */ }
+    const queue = tracks.map(asTrack).map((t, i) => (i === index ? resolvedTrack : t));
+    playerActions.playTrackAndOpen(resolvedTrack, queue, index);
+    setTracks((previous) => previous.filter((track) => (track.ytId || track.id) !== itemKey));
+  }
+
   const artistSuggestions = [...new Map(tracks.map((track) => [track.artist.toLowerCase(), track])).values()].slice(0, 8);
 
   return (
@@ -97,7 +129,7 @@ export function NowPlayingRadio() {
         <div>
           <div className="eyebrow muted">MADE FROM YOUR LISTENING</div>
           <h2>Keep the music going</h2>
-          <p className="radio-intro">Fresh songs from the artists and styles you spend time with.</p>
+          <p className="radio-intro">Fresh songs from Apple Music &amp; MusicBrainz relations tailored to your listening.</p>
         </div>
       </div>
       {error && <p className="search-message" role="status">{error}</p>}
@@ -117,28 +149,21 @@ export function NowPlayingRadio() {
       )}
       {tracks.length > 0 && (
         <div className="radio-grid">
-          {tracks.map((item, index) => (
-            <article className="radio-card" key={item.ytId}>
-              <button
-                className="radio-card-play"
-                onClick={() => {
-                  try {
-                    const key = "pulse:hidden-recommendations";
-                    const old = JSON.parse(localStorage.getItem(key) ?? "[]");
-                    localStorage.setItem(key, JSON.stringify([...new Set([...old, item.ytId])].slice(-500)));
-                  } catch { /* Radio still updates in this session. */ }
-                  playerActions.playTrackAndOpen(asTrack(item, index), tracks.map(asTrack), index);
-                  setTracks((previous) => previous.filter((track) => track.ytId !== item.ytId));
-                }}
-              >
-                <span className="recommend-cover" style={{ backgroundImage: `url(${item.cover})` }}><i>▶</i></span>
-                <strong>{item.title}</strong>
-              </button>
-              <Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link>
-              <em>{item.reason}</em>
-              <TrackContextMenu track={asTrack(item, index)} onDismiss={() => setTracks((previous) => previous.filter((track) => track.ytId !== item.ytId))} />
-            </article>
-          ))}
+          {tracks.map((item, index) => {
+            const itemKey = item.ytId || item.id;
+            const isResolving = resolvingKey === itemKey;
+            return (
+              <article className="radio-card" key={itemKey}>
+                <button className="radio-card-play" disabled={isResolving} onClick={() => void playSuggestion(item, index)}>
+                  <span className="recommend-cover" style={item.cover ? { backgroundImage: `url(${item.cover})` } : undefined}><i>{isResolving ? "…" : "▶"}</i></span>
+                  <strong>{isResolving ? "Loading…" : item.title}</strong>
+                </button>
+                <Link className="recommend-artist" href={artistHref(item.artist)}>{item.artist}</Link>
+                <em>{item.reason}</em>
+                {item.ytId && <TrackContextMenu track={asTrack(item, index)} onDismiss={() => setTracks((previous) => previous.filter((track) => (track.ytId || track.id) !== itemKey))} />}
+              </article>
+            );
+          })}
         </div>
       )}
       {loading && <div className="radio-loading" role="status">Finding another set of songs…</div>}

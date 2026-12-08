@@ -141,28 +141,6 @@ async function ingest(request: Request) {
         SELECT user_id, genre, score_delta FROM genre_rollup
         ON CONFLICT (user_id, genre) DO UPDATE SET score = user_genre_affinity.score + EXCLUDED.score
         RETURNING user_id, genre
-      ), tag_rollup AS (
-        SELECT inserted.user_id,lower(tag_values.tag) AS tag,
-          sum(CASE
-            WHEN inserted.type='play_start' THEN 0.2
-            WHEN inserted.type='play_complete' THEN 1.0
-            WHEN inserted.type='replay' THEN 1.2
-            WHEN inserted.type='like' THEN 1.5
-            WHEN inserted.type='unlike' THEN -1.2
-            WHEN inserted.type='add_playlist' THEN 1.2
-            WHEN inserted.type='play_progress' AND inserted.duration_sec>0 AND inserted.listened_sec/inserted.duration_sec>0.5 THEN 0.5
-            WHEN inserted.type='skip' AND inserted.listened_sec<30 THEN -0.7
-            ELSE 0 END)::real AS score_delta
-        FROM inserted JOIN tracks track ON track.id=inserted.track_id
-        CROSS JOIN LATERAL unnest(track.tags) AS tag_values(tag)
-        WHERE lower(tag_values.tag) NOT IN ('youtube','music')
-          AND inserted.type IN ('play_start','play_complete','replay','like','unlike','add_playlist','play_progress','skip')
-        GROUP BY inserted.user_id,lower(tag_values.tag)
-      ), tag_updates AS (
-        INSERT INTO user_tag_affinity (user_id,tag,score)
-        SELECT user_id,tag,score_delta FROM tag_rollup WHERE score_delta<>0
-        ON CONFLICT (user_id,tag) DO UPDATE SET score=user_tag_affinity.score+EXCLUDED.score
-        RETURNING user_id,tag
       ), time_rollup AS (
         SELECT inserted.user_id, inserted.dow, inserted.hour, track.genre, count(*)::real AS score_delta
         FROM inserted JOIN tracks track ON track.id = inserted.track_id
@@ -173,6 +151,32 @@ async function ingest(request: Request) {
         SELECT user_id, dow, hour, genre, score_delta FROM time_rollup
         ON CONFLICT (user_id, dow, hour, genre) DO UPDATE SET score = user_time_profile.score + EXCLUDED.score
         RETURNING user_id
+      ), decayed_artists AS (
+        UPDATE user_artist_affinity
+        SET score = score * 0.92
+        WHERE user_id = ${userId}::uuid
+          AND last_played < now() - interval '14 days'
+          AND score > 0
+      ), pruned_artists AS (
+        DELETE FROM user_artist_affinity
+        WHERE user_id = ${userId}::uuid
+          AND score <= 0.05
+          AND (last_played IS NULL OR last_played < now() - interval '30 days')
+      ), pruned_genres AS (
+        DELETE FROM user_genre_affinity
+        WHERE user_id = ${userId}::uuid
+          AND score <= 0.05
+      ), decayed_track_stats AS (
+        UPDATE user_track_stats
+        SET score = score * 0.90
+        WHERE user_id = ${userId}::uuid
+          AND last_played < now() - interval '21 days'
+          AND score > 0
+      ), pruned_track_stats AS (
+        DELETE FROM user_track_stats
+        WHERE user_id = ${userId}::uuid
+          AND score < -2
+          AND last_played < now() - interval '14 days'
       ), recommendation_cache_invalidated AS (
         DELETE FROM recommendation_cache cached
         USING (SELECT DISTINCT user_id FROM inserted) changed
@@ -181,6 +185,43 @@ async function ingest(request: Request) {
       )
       SELECT (SELECT count(*) FROM inserted)::integer AS stored
     `;
+
+    try {
+      await sql`
+        WITH incoming AS (
+          SELECT * FROM jsonb_to_recordset(${serialized}::jsonb) AS event(
+            user_id uuid, track_id text, type text, listened_sec real, duration_sec real
+          )
+        ), resolved AS (
+          SELECT incoming.user_id, incoming.type, incoming.listened_sec, incoming.duration_sec, track.tags
+          FROM incoming
+          JOIN tracks track ON track.yt_video_id = incoming.track_id OR track.id::text = incoming.track_id
+          WHERE incoming.type IN ('play_start','play_complete','replay','like','unlike','add_playlist','play_progress','skip')
+        ), tag_rollup AS (
+          SELECT resolved.user_id, lower(tag_values.tag) AS tag,
+            sum(CASE
+              WHEN resolved.type='play_start' THEN 0.2
+              WHEN resolved.type='play_complete' THEN 1.0
+              WHEN resolved.type='replay' THEN 1.2
+              WHEN resolved.type='like' THEN 1.5
+              WHEN resolved.type='unlike' THEN -1.2
+              WHEN resolved.type='add_playlist' THEN 1.2
+              WHEN resolved.type='play_progress' AND resolved.duration_sec>0 AND resolved.listened_sec/resolved.duration_sec>0.5 THEN 0.5
+              WHEN resolved.type='skip' AND resolved.listened_sec<30 THEN -0.7
+              ELSE 0 END)::real AS score_delta
+          FROM resolved
+          CROSS JOIN LATERAL unnest(resolved.tags) AS tag_values(tag)
+          WHERE lower(tag_values.tag) NOT IN ('youtube','music')
+          GROUP BY resolved.user_id, lower(tag_values.tag)
+        ), tag_updates AS (
+          INSERT INTO user_tag_affinity (user_id, tag, score)
+          SELECT user_id, tag, score_delta FROM tag_rollup WHERE score_delta <> 0
+          ON CONFLICT (user_id, tag) DO UPDATE SET score = user_tag_affinity.score + EXCLUDED.score
+        )
+        DELETE FROM user_tag_affinity WHERE user_id = ${userId}::uuid AND score <= 0.05
+      `;
+    } catch { /* Migration 005 tag table is optional. */ }
+
     return NextResponse.json({ received: events.length, stored: Number(summary?.stored ?? 0) });
   } catch (error) {
     console.error("Event ingest failed:", error);

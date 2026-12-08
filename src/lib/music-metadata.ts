@@ -9,6 +9,7 @@ type AppleResult = {
   collectionName?: string;
   artworkUrl100?: string;
   trackViewUrl?: string;
+  trackTimeMillis?: number;
 };
 
 export type AppleMatch = {
@@ -19,6 +20,7 @@ export type AppleMatch = {
   album?: string;
   artwork?: string;
   url?: string;
+  durationSec?: number;
 };
 
 export type EnrichedArtist = {
@@ -26,6 +28,17 @@ export type EnrichedArtist = {
   appleArtistId?: string;
   musicbrainzId?: string;
   tags: string[];
+};
+
+export type RelatedMusicSuggestion = {
+  title: string;
+  artist: string;
+  album?: string;
+  genre?: string | null;
+  artwork?: string;
+  durationSec: number;
+  reason: string;
+  score: number;
 };
 
 const memoryCache = new Map<string, { expiresAt: number; value: unknown }>();
@@ -91,16 +104,166 @@ export async function searchAppleMusic(query: string): Promise<AppleMatch[]> {
       url.searchParams.set("limit", "25");
       const country = process.env.ITUNES_COUNTRY?.trim().toUpperCase();
       url.searchParams.set("country", country && /^[A-Z]{2}$/.test(country) ? country : "IN");
-      if (!await reserveProviderSlot("itunes", 3_100)) return [];
-      const response = await fetch(url, { signal: AbortSignal.timeout(3500), headers: { Accept: "application/json" } });
+      if (!await reserveProviderSlot("itunes", 1_500, 1_800)) return [];
+      const response = await fetch(url, { signal: AbortSignal.timeout(4000), headers: { Accept: "application/json" } });
       if (!response.ok) return [];
       const data = await response.json() as { results?: AppleResult[] };
       return (data.results ?? []).filter((item) => item.trackName && item.artistName).map((item) => ({
-        trackName: item.trackName!, artistName: item.artistName!, artistId: item.artistId,
-        genre: item.primaryGenreName, album: item.collectionName, artwork: item.artworkUrl100?.replace("100x100bb", "600x600bb"), url: item.trackViewUrl,
+        trackName: item.trackName!,
+        artistName: item.artistName!,
+        artistId: item.artistId,
+        genre: item.primaryGenreName,
+        album: item.collectionName,
+        artwork: item.artworkUrl100?.replace("100x100bb", "600x600bb"),
+        url: item.trackViewUrl,
+        durationSec: item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : undefined,
       }));
     });
   } catch { return []; }
+}
+
+async function getMusicBrainzRelatedArtists(artistName: string): Promise<{ tags: string[]; relatedArtists: string[] }> {
+  const key = `rel:${normalizeArtist(artistName).slice(0, 90)}`;
+  if (!artistName.trim()) return { tags: [], relatedArtists: [] };
+  try {
+    return await cached("musicbrainz", key, 7 * 24 * 60 * 60_000, async () => {
+      if (!await reserveProviderSlot("musicbrainz", 1_100, 1_500)) return { tags: [], relatedArtists: [] };
+      const searchUrl = new URL("https://musicbrainz.org/ws/2/artist/");
+      searchUrl.searchParams.set("query", `artist:"${artistName.replace(/["\\]/g, "")}"`);
+      searchUrl.searchParams.set("fmt", "json");
+      searchUrl.searchParams.set("limit", "3");
+      const searchRes = await fetch(searchUrl, {
+        signal: AbortSignal.timeout(2500),
+        headers: { Accept: "application/json", "User-Agent": "PulseMusic/1.0 (https://pulse-eta-one.vercel.app)" },
+      });
+      if (!searchRes.ok) return { tags: [], relatedArtists: [] };
+      const searchData = await searchRes.json() as { artists?: Array<{ id: string; name: string }> };
+      const best = (searchData.artists ?? []).sort((a, b) => similarity(artistName, b.name) - similarity(artistName, a.name))[0];
+      if (!best) return { tags: [], relatedArtists: [] };
+
+      let tags: string[] = [];
+      const relatedSet = new Set<string>();
+      if (await reserveProviderSlot("musicbrainz", 1_100, 1_500)) {
+        const lookupUrl = new URL(`https://musicbrainz.org/ws/2/artist/${encodeURIComponent(best.id)}`);
+        lookupUrl.searchParams.set("fmt", "json");
+        lookupUrl.searchParams.set("inc", "tags+genres+artist-rels");
+        const lookupRes = await fetch(lookupUrl, {
+          signal: AbortSignal.timeout(2500),
+          headers: { Accept: "application/json", "User-Agent": "PulseMusic/1.0 (https://pulse-eta-one.vercel.app)" },
+        });
+        if (lookupRes.ok) {
+          const detail = await lookupRes.json() as {
+            tags?: Array<{ name: string; count?: number }>;
+            genres?: Array<{ name: string; count?: number }>;
+            relations?: Array<{ artist?: { name?: string } }>;
+          };
+          tags = [...(detail.tags ?? []), ...(detail.genres ?? [])]
+            .filter((tag) => (tag.count ?? 1) > 0)
+            .sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
+            .slice(0, 6)
+            .map((tag) => tag.name.toLowerCase());
+          for (const rel of detail.relations ?? []) {
+            const relName = rel.artist?.name?.trim();
+            if (relName && normalizeArtist(relName) !== normalizeArtist(artistName)) relatedSet.add(relName);
+          }
+        }
+      }
+
+      if (tags.length > 0 && relatedSet.size < 6 && (await reserveProviderSlot("musicbrainz", 1_100, 1_500))) {
+        const tagQueryUrl = new URL("https://musicbrainz.org/ws/2/artist/");
+        tagQueryUrl.searchParams.set("query", `tag:"${tags[0].replace(/["\\]/g, "")}"`);
+        tagQueryUrl.searchParams.set("fmt", "json");
+        tagQueryUrl.searchParams.set("limit", "10");
+        const tagRes = await fetch(tagQueryUrl, {
+          signal: AbortSignal.timeout(2500),
+          headers: { Accept: "application/json", "User-Agent": "PulseMusic/1.0 (https://pulse-eta-one.vercel.app)" },
+        });
+        if (tagRes.ok) {
+          const tagData = await tagRes.json() as { artists?: Array<{ name?: string }> };
+          for (const candidate of tagData.artists ?? []) {
+            const candidateName = candidate.name?.trim();
+            if (candidateName && normalizeArtist(candidateName) !== normalizeArtist(artistName)) relatedSet.add(candidateName);
+          }
+        }
+      }
+
+      return { tags: [...new Set(tags)], relatedArtists: [...relatedSet].slice(0, 8) };
+    });
+  } catch {
+    return { tags: [], relatedArtists: [] };
+  }
+}
+
+export async function getRelatedMusicSuggestions(options: {
+  title?: string;
+  artist?: string;
+  genre?: string | null;
+  affinityArtists?: string[];
+  affinityGenres?: string[];
+  excludeTitle?: string;
+  limit?: number;
+}): Promise<RelatedMusicSuggestion[]> {
+  const seedArtist = (options.artist ?? "").trim();
+  const seedTitle = (options.title ?? "").trim();
+  const limit = Math.max(4, Math.min(24, options.limit ?? 16));
+
+  const mb = seedArtist ? await getMusicBrainzRelatedArtists(seedArtist) : { tags: [], relatedArtists: [] };
+  const queries: Array<{ query: string; reason: string }> = [];
+
+  for (const relArtist of mb.relatedArtists.slice(0, 3)) {
+    queries.push({ query: relArtist, reason: seedArtist ? `Similar to ${seedArtist} · MusicBrainz` : "Related artist" });
+  }
+  for (const tag of mb.tags.slice(0, 2)) {
+    queries.push({ query: tag, reason: `${tag} · MusicBrainz & Apple Music` });
+  }
+  if (options.genre) {
+    queries.push({ query: options.genre, reason: `In ${options.genre}` });
+  }
+  for (const affArtist of (options.affinityArtists ?? []).slice(0, 2)) {
+    if (normalizeArtist(affArtist) !== normalizeArtist(seedArtist)) {
+      queries.push({ query: affArtist, reason: `Because you listen to ${affArtist}` });
+    }
+  }
+  for (const affGenre of (options.affinityGenres ?? []).slice(0, 1)) {
+    queries.push({ query: affGenre, reason: `Matches your ${affGenre} taste` });
+  }
+  if (seedArtist) {
+    queries.push({ query: seedArtist, reason: `More from ${seedArtist}` });
+  }
+  if (queries.length === 0 && seedTitle) {
+    queries.push({ query: seedTitle, reason: `Inspired by ${seedTitle}` });
+  }
+
+  const seen = new Set<string>();
+  const artistCounts = new Map<string, number>();
+  const suggestions: RelatedMusicSuggestion[] = [];
+  const excludedTrackKey = options.excludeTitle && seedArtist ? `${normalizeSearch(options.excludeTitle)}::${normalizeArtist(seedArtist)}` : "";
+
+  for (const entry of queries.slice(0, 6)) {
+    const matches = await searchAppleMusic(entry.query);
+    for (const match of matches) {
+      const key = `${normalizeSearch(match.trackName)}::${normalizeArtist(match.artistName)}`;
+      if (!match.trackName || !match.artistName || seen.has(key) || key === excludedTrackKey) continue;
+      if (match.durationSec && (match.durationSec < 45 || match.durationSec >= 600)) continue;
+      const aKey = normalizeArtist(match.artistName);
+      const count = artistCounts.get(aKey) ?? 0;
+      if (count >= 2) continue;
+      seen.add(key);
+      artistCounts.set(aKey, count + 1);
+      suggestions.push({
+        title: match.trackName,
+        artist: match.artistName,
+        album: match.album,
+        genre: match.genre ?? null,
+        artwork: match.artwork,
+        durationSec: match.durationSec ?? 0,
+        reason: entry.reason,
+        score: aKey === normalizeArtist(seedArtist) ? 72 : 85,
+      });
+      if (suggestions.length >= limit) return suggestions;
+    }
+  }
+  return suggestions;
 }
 
 export function rankWithApple<T extends { title: string; artist: string; score: number; genre?: string | null }>(query: string, tracks: T[], apple: AppleMatch[]) {

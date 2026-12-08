@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { connection } from "next/server";
 import { db } from "@/lib/db";
 import { getAnonymousUser } from "@/lib/anonymous-user";
-import { searchYouTubeMusic } from "@/lib/youtube";
+import { normalizeSearch, searchYouTubeMusic } from "@/lib/youtube";
 import { highQualityArtwork } from "@/lib/music";
 import { nameMix, rerankForTaste } from "@/lib/gemini";
+import { getRelatedMusicSuggestions } from "@/lib/music-metadata";
 
 type TrackRow = { id: string; yt_video_id: string; title: string; artist: string; duration_sec: number | null; thumbnail_url: string | null; genre: string | null; score: number };
 type ArtistSuggestion = { id: string; name: string; channelId?: string; image?: string; reason: string };
@@ -42,16 +43,12 @@ export async function GET(request: Request) {
       const [seed] = await sql`SELECT title, genre, COALESCE(a.name, '') AS artist, duration_sec FROM tracks t LEFT JOIN artists a ON a.id=t.artist_id WHERE t.yt_video_id=${radioSeed} LIMIT 1`;
       const [settings] = await sql`SELECT allow_long_mixes, show_explicit FROM user_settings WHERE user_id=${userId}::uuid`;
       const showExplicit = settings?.show_explicit === true;
-      const allowLongMixes = settings?.allow_long_mixes === true;
-      const seedIsLong = Number(seed?.duration_sec) >= 600;
       const artists = await sql`SELECT a.name FROM user_artist_affinity aff JOIN artists a ON a.id=aff.artist_id WHERE aff.user_id=${userId}::uuid AND aff.score>0 ORDER BY aff.score DESC,aff.last_played DESC NULLS LAST LIMIT 8`;
       const genres = await sql`SELECT genre FROM user_genre_affinity WHERE user_id=${userId}::uuid AND score>0 ORDER BY score DESC LIMIT 8`;
       const primaryArtist = String(seed?.artist || seedArtist || "").trim();
       const primaryTitle = String(seed?.title || seedTitle || "").trim();
-      const seedQueries = [...new Set([primaryArtist, ...artists.map((row) => String(row.name)), seed?.genre, ...genres.map((row) => String(row.genre)), primaryTitle].filter(Boolean))];
-      if (seedQueries.length === 0) seedQueries.push("new music hits");
-
       const cursor = Math.max(0, Math.min(40, Number(params.get("cursor")) || 0));
+
       const [playedRows, dismissedRows] = await Promise.all([
         sql`SELECT t.yt_video_id FROM user_track_stats stats JOIN tracks t ON t.id=stats.track_id WHERE stats.user_id=${userId}::uuid AND stats.last_played>now()-interval '7 days'`,
         sql`SELECT t.yt_video_id FROM user_track_preferences pref JOIN tracks t ON t.id=pref.track_id WHERE pref.user_id=${userId}::uuid AND (pref.dismissed OR pref.less_like OR pref.rating<=2)`,
@@ -61,89 +58,97 @@ export async function GET(request: Request) {
         ...(params.get("exclude") ?? "").split(",").filter((value) => /^[A-Za-z0-9_-]{11}$/.test(value)).slice(0, 100),
         ...dismissedRows.map((row) => String(row.yt_video_id)),
       ]);
-      const softExcluded = new Set([...hardExcluded, ...playedRows.map((row) => String(row.yt_video_id))]);
       const excludedArtists = new Set((params.get("excludeArtists") ?? "").split("|").map(artistKey).filter(Boolean));
 
-      const filterCandidates = (
-        candidates: Array<{ id: string; ytId: string; title: string; artist: string; durationSec: number; image: string; genre: string | null; score: number }>,
-        excludedSet: Set<string>,
-        respectExcludedArtists: boolean,
-      ) => {
-        const counts = new Map<string, number>();
-        return candidates.filter((track) => {
-          const validDuration = (track.durationSec >= 45 && track.durationSec < 600) || ((seedIsLong || allowLongMixes) && track.durationSec >= 600);
-          if (excludedSet.has(track.ytId) || !validDuration) return false;
-          const key = artistKey(track.artist);
-          if (respectExcludedArtists && excludedArtists.has(key)) return false;
-          const count = counts.get(key) ?? 0;
-          if (count >= 2) return false;
-          counts.set(key, count + 1);
-          return true;
-        });
-      };
+      const affinityArtists = artists.map((row) => String(row.name));
+      const affinityGenres = genres.map((row) => String(row.genre));
+      const rotatedArtist = cursor > 0 && affinityArtists.length > 0 ? affinityArtists[cursor % affinityArtists.length] : primaryArtist;
+      const relatedSuggestions = await getRelatedMusicSuggestions({
+        title: primaryTitle,
+        artist: rotatedArtist || primaryArtist,
+        genre: seed?.genre ?? affinityGenres[0] ?? null,
+        affinityArtists,
+        affinityGenres,
+        excludeTitle: primaryTitle,
+        limit: 20,
+      });
 
-      let querySeed = seedQueries[cursor % seedQueries.length];
-      let discovery: Awaited<ReturnType<typeof searchYouTubeMusic>> = [];
-      const maxAttempts = Math.min(3, seedQueries.length);
-      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-        const candidateSeed = seedQueries[(cursor + attempt) % seedQueries.length];
-        const query = `${candidateSeed} songs`;
-        try {
-          const batch = await searchYouTubeMusic(query, 40, { showExplicit });
-          if (seedIsLong || allowLongMixes) {
-            const mixes = await searchYouTubeMusic(query, 20, { type: "mixes", showExplicit });
-            batch.push(...mixes);
-          }
-          if (filterCandidates(batch, softExcluded, true).length > 0 || attempt === maxAttempts - 1) {
-            querySeed = candidateSeed;
-            discovery = batch;
-            if (filterCandidates(batch, softExcluded, true).length > 0) break;
-          } else if (discovery.length === 0) {
-            discovery = batch;
-            querySeed = candidateSeed;
-          }
-        } catch (searchError) {
-          console.error("Radio search failed:", searchError instanceof Error ? searchError.message : "search error");
-        }
+      const knownTracks = relatedSuggestions.length > 0
+        ? await sql`
+            SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, '') AS artist, t.duration_sec, t.thumbnail_url, t.genre
+            FROM tracks t
+            LEFT JOIN artists a ON a.id = t.artist_id
+            WHERE t.is_playable = true AND (${showExplicit} OR t.is_explicit = false)
+              AND lower(t.title) = ANY(${relatedSuggestions.map((s) => s.title.toLowerCase())}::text[])
+            LIMIT 40
+          `
+        : [];
+      const knownByKey = new Map<string, { id: string; ytId: string; cover: string; durationSec: number }>();
+      for (const row of knownTracks as Array<{ id: string; yt_video_id: string; title: string; artist: string; duration_sec: number | null; thumbnail_url: string | null }>) {
+        knownByKey.set(`${normalizeSearch(row.title)}::${artistKey(row.artist)}`, {
+          id: row.id,
+          ytId: row.yt_video_id,
+          cover: highQualityArtwork(row.thumbnail_url, row.yt_video_id),
+          durationSec: row.duration_sec ?? 0,
+        });
       }
 
-      let filtered = filterCandidates(discovery, softExcluded, true);
-      if (filtered.length === 0) filtered = filterCandidates(discovery, hardExcluded, false);
+      const tracks = relatedSuggestions
+        .filter((item) => !excludedArtists.has(artistKey(item.artist)))
+        .map((item) => {
+          const known = knownByKey.get(`${normalizeSearch(item.title)}::${artistKey(item.artist)}`);
+          if (known && hardExcluded.has(known.ytId)) return null;
+          return {
+            id: known?.id ?? `meta:${artistKey(item.artist)}:${normalizeSearch(item.title)}`,
+            ytId: known?.ytId ?? "",
+            title: item.title,
+            artist: item.artist,
+            durationSec: known?.durationSec || item.durationSec || 210,
+            cover: item.artwork || known?.cover || "",
+            genre: item.genre ?? null,
+            reason: item.reason,
+            score: item.score,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .slice(0, 16);
 
-      let tracks = filtered.slice(0, 16).map((track) => ({
-        id: track.id,
-        ytId: track.ytId,
-        title: track.title,
-        artist: track.artist,
-        durationSec: track.durationSec,
-        cover: track.image,
-        genre: track.genre,
-        reason: cursor ? `Because you listen to ${querySeed}` : `Radio based on ${primaryArtist || primaryTitle || querySeed}`,
-        score: track.score,
-      }));
-
-      if (tracks.length === 0) {
-        const dbFallback = await sql`
+      if (tracks.length < 8) {
+        const softExcluded = new Set([...hardExcluded, ...playedRows.map((row) => String(row.yt_video_id))]);
+        const dbRows = await sql`
           SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
             t.duration_sec, t.thumbnail_url, t.genre,
-            (20 + LEAST(40, ln(COALESCE(t.view_count, 0)::double precision + 1) * 5))::real AS score
+            COALESCE(aff.score, 20 + LEAST(40, ln(COALESCE(t.view_count, 0)::double precision + 1) * 5))::real AS score
           FROM tracks t
           LEFT JOIN artists a ON a.id = t.artist_id
+          LEFT JOIN user_artist_affinity aff ON aff.user_id = ${userId}::uuid AND aff.artist_id = t.artist_id AND aff.score > 0
           WHERE t.is_playable = true
             AND t.yt_video_id <> ${radioSeed}
             AND t.duration_sec BETWEEN 45 AND 599
             AND (${showExplicit} OR t.is_explicit = false)
-          ORDER BY random()
-          LIMIT 16
+          ORDER BY (aff.score IS NOT NULL) DESC, random()
+          LIMIT 24
         `;
-        const rows = (dbFallback as unknown as TrackRow[]).filter((row) => !hardExcluded.has(row.yt_video_id));
-        tracks = diverse(rows, 16, 2).map((row) => format(row, "From your listening catalog"));
+        const seenKeys = new Set(tracks.map((t) => `${normalizeSearch(t.title)}::${artistKey(t.artist)}`));
+        const extra = diverse(
+          (dbRows as unknown as TrackRow[]).filter((row) => {
+            const key = `${normalizeSearch(row.title)}::${artistKey(row.artist)}`;
+            return !softExcluded.has(row.yt_video_id) && !seenKeys.has(key);
+          }),
+          16 - tracks.length,
+          2,
+        ).map((row) => format(row, "From your listening catalog"));
+        tracks.push(...extra);
       }
 
       return NextResponse.json({ tracks, cursor, nextCursor: cursor + 1, hasMore: tracks.length > 0 }, { headers: { "Cache-Control": "private, no-store" } });
     }
+
     const isHome = params.get("mode") === "home";
     const forceFresh = params.has("fresh");
+    const hourParam = Number(params.get("hour"));
+    const activeHour = Number.isInteger(hourParam) && hourParam >= 0 && hourParam <= 23 ? hourParam : new Date().getHours();
+
     if (isHome && !forceFresh) {
       const [cached] = await sql`SELECT payload FROM recommendation_cache WHERE user_id=${userId}::uuid AND mode='home-personal-v5' AND expires_at>now() LIMIT 1`;
       if (cached?.payload) {
@@ -175,15 +180,17 @@ export async function GET(request: Request) {
           AND COALESCE(pref.dismissed,false)=false AND COALESCE(pref.less_like,false)=false AND COALESCE(pref.rating,3)>2
           AND t.duration_sec BETWEEN 45 AND 599 AND t.title !~* '(mix|playlist|live|compilation|full album|radio)'
           AND (${showExplicit} OR t.is_explicit = false)
-          AND (stats.last_played IS NULL OR stats.last_played < now() - interval '7 days')
-        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(aff.last_played,now())))/86400.0/120.0))) DESC, random() LIMIT 16
+          AND (stats.last_played IS NULL OR stats.last_played < now() - interval '3 days')
+        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(aff.last_played,now())))/86400.0/60.0))) * (0.7 + random() * 0.6) DESC LIMIT 20
       `,
       sql`
         SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
-          t.duration_sec, t.thumbnail_url, t.genre, COALESCE(aff.score, 0)::real AS score
+          t.duration_sec, t.thumbnail_url, t.genre,
+          (COALESCE(aff.score, 0) + COALESCE(tp.score, 0) * 1.5)::real AS score
         FROM user_genre_affinity aff
         JOIN tracks t ON lower(t.genre) = lower(aff.genre) AND t.is_playable = true
         LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN user_time_profile tp ON tp.user_id=${userId}::uuid AND tp.hour=${activeHour} AND lower(tp.genre)=lower(aff.genre)
         LEFT JOIN (
           SELECT track.genre, max(event.created_at) AS last_activity
           FROM events event JOIN tracks track ON track.id=event.track_id
@@ -196,8 +203,8 @@ export async function GET(request: Request) {
           AND COALESCE(pref.dismissed,false)=false AND COALESCE(pref.less_like,false)=false AND COALESCE(pref.rating,3)>2
           AND t.duration_sec BETWEEN 45 AND 599 AND t.title !~* '(mix|playlist|live|compilation|full album|radio)'
           AND (${showExplicit} OR t.is_explicit = false)
-          AND (stats.last_played IS NULL OR stats.last_played < now() - interval '7 days')
-        ORDER BY aff.score * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(activity.last_activity,now())))/86400.0/120.0))) DESC, random() LIMIT 16
+          AND (stats.last_played IS NULL OR stats.last_played < now() - interval '3 days')
+        ORDER BY (aff.score + COALESCE(tp.score, 0) * 1.5) * exp(-LEAST(10,GREATEST(0,EXTRACT(EPOCH FROM (now()-COALESCE(activity.last_activity,now())))/86400.0/60.0))) * (0.7 + random() * 0.6) DESC LIMIT 20
       `,
       sql`
         SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
@@ -208,7 +215,7 @@ export async function GET(request: Request) {
         LEFT JOIN user_track_preferences pref ON pref.user_id=${userId}::uuid AND pref.track_id=t.id
         WHERE t.is_playable = true AND t.duration_sec BETWEEN 45 AND 599 AND t.title !~* '(mix|playlist|live|compilation|full album|radio)'
           AND COALESCE(pref.dismissed,false)=false AND COALESCE(pref.less_like,false)=false AND COALESCE(pref.rating,3)>2
-          AND (stats.last_played IS NULL OR stats.last_played<now()-interval '7 days')
+          AND (stats.last_played IS NULL OR stats.last_played<now()-interval '3 days')
           AND (${showExplicit} OR t.is_explicit = false)
         ORDER BY random() LIMIT 48
       `,
@@ -220,8 +227,8 @@ export async function GET(request: Request) {
         LEFT JOIN user_track_stats stats ON stats.user_id=pref.user_id AND stats.track_id=t.id
         WHERE pref.user_id=${userId}::uuid AND pref.rating>=4 AND pref.dismissed=false AND pref.less_like=false
           AND t.is_playable=true AND t.duration_sec BETWEEN 45 AND 599 AND (${showExplicit} OR t.is_explicit=false)
-          AND (stats.last_played IS NULL OR stats.last_played<now()-interval '7 days')
-        ORDER BY pref.rating DESC,pref.updated_at DESC LIMIT 16
+          AND (stats.last_played IS NULL OR stats.last_played<now()-interval '3 days')
+        ORDER BY pref.rating DESC, random() LIMIT 16
       `,
       sql`
         SELECT t.title,COALESCE(a.name,'') AS artist
@@ -234,7 +241,7 @@ export async function GET(request: Request) {
         WITH tag_scores AS (
           SELECT t.id AS track_id,sum(aff.score)::real AS score
           FROM tracks t CROSS JOIN LATERAL unnest(t.tags) AS track_tags(track_tag)
-          JOIN user_tag_affinity aff ON aff.user_id=${userId}::uuid AND lower(aff.tag)=lower(track_tags.track_tag)
+          JOIN user_tag_affinity aff ON aff.user_id=${userId}::uuid AND lower(aff.tag)=lower(track_tags.track_tag) AND aff.score>0
           GROUP BY t.id HAVING sum(aff.score)>0
         )
         SELECT t.id::text AS id,t.yt_video_id,t.title,COALESCE(a.name,'Unknown artist') AS artist,
@@ -244,14 +251,14 @@ export async function GET(request: Request) {
         LEFT JOIN user_track_preferences pref ON pref.user_id=${userId}::uuid AND pref.track_id=t.id
         WHERE t.is_playable=true AND t.duration_sec BETWEEN 45 AND 599 AND (${showExplicit} OR t.is_explicit=false)
           AND COALESCE(pref.dismissed,false)=false AND COALESCE(pref.less_like,false)=false AND COALESCE(pref.rating,3)>2
-          AND (stats.last_played IS NULL OR stats.last_played<now()-interval '7 days')
-        ORDER BY tag_scores.score DESC,random() LIMIT 20
-      `,
+          AND (stats.last_played IS NULL OR stats.last_played<now()-interval '3 days')
+        ORDER BY tag_scores.score * (0.7 + random() * 0.6) DESC LIMIT 20
+      `.catch(() => []),
       sql`SELECT a.id::text AS id,a.name,a.yt_channel_id,COALESCE(a.image_url,first_track.thumbnail_url) AS image,COALESCE(aff.score,0)::real AS score
         FROM artists a LEFT JOIN user_artist_affinity aff ON aff.user_id=${userId}::uuid AND aff.artist_id=a.id
         LEFT JOIN LATERAL (SELECT thumbnail_url FROM tracks WHERE artist_id=a.id AND is_playable=true ORDER BY view_count DESC NULLS LAST LIMIT 1) first_track ON true
         WHERE (aff.score>0 OR aff.score IS NULL) AND a.name<>'Unknown artist' AND COALESCE(a.image_url,first_track.thumbnail_url) IS NOT NULL
-        ORDER BY COALESCE(aff.score,0) DESC,random() LIMIT 20`,
+        ORDER BY (COALESCE(aff.score,0) * (0.6 + random() * 0.8)) DESC, random() LIMIT 20`,
     ]);
     const artistRows = resultSets[0] as unknown as TrackRow[];
     const genreRows = resultSets[1] as unknown as TrackRow[];
@@ -297,8 +304,6 @@ export async function GET(request: Request) {
 
     const dedupe = (rows: TrackRow[]) => [...new Map(rows.map((row) => [row.yt_video_id, row])).values()];
     const personalRows = diverse(dedupe([...ratedRows, ...artistRows, ...genreRows, ...tagRows]), 48, 2);
-    // Popularity is only a cold-start source. Once this profile has taste
-    // signals, its mixes are drawn exclusively from its own affinity rows.
     const mixCandidates = personalRows.length ? personalRows : dedupe(popularRows);
     const taste = {
       artists: [...new Set(artistRows.map((row) => row.artist).filter((artist) => artist && artist !== "Various artists"))].slice(0, 8),
@@ -312,8 +317,7 @@ export async function GET(request: Request) {
     const mixItems = rankedMix.map((row) => format(row, "Picked from your artists, genres, ratings, and listening history"));
     const seenRecommendations = new Set(mixItems.map((item) => item.ytId));
     const freshItems = (rows: TrackRow[], reason: string) => diverse(dedupe(rows)
-      .filter((row) => !seenRecommendations.has(row.yt_video_id))
-      , 12, 2)
+      .filter((row) => !seenRecommendations.has(row.yt_video_id)), 12, 2)
       .map((row) => {
         seenRecommendations.add(row.yt_video_id);
         return format(row, reason);
@@ -335,12 +339,6 @@ export async function GET(request: Request) {
     return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Recommendation load failed:", error instanceof Error ? error.message : "database error");
-    try {
-      const discovery = await searchYouTubeMusic("new popular songs", 16);
-      const items = discovery.map((track) => ({ id: track.id, ytId: track.ytId, title: track.title, artist: track.artist, durationSec: track.durationSec, cover: track.image, genre: track.genre, score: track.score, reason: "Fresh YouTube Music discovery" }));
-      return NextResponse.json({ shelves: items.length ? [{ id: "discover", title: "Fresh music to explore", items }] : [], fallback: true }, { headers: { "Cache-Control": "private, no-store" } });
-    } catch {
-      return NextResponse.json({ shelves: [], fallback: true }, { headers: { "Cache-Control": "private, no-store" } });
-    }
+    return NextResponse.json({ shelves: [], tracks: [], fallback: true }, { headers: { "Cache-Control": "private, no-store" } });
   }
 }

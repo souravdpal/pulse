@@ -14,6 +14,17 @@ type Shelf = { id: string; title: string; description?: string; items: Recommend
 type FeedArtist = { id: string; name: string; channelId?: string; image?: string; reason?: string };
 type FeedData = { shelves: Shelf[]; recent: RecommendedTrack[]; liked: RecommendedTrack[]; artists: FeedArtist[] };
 
+function readHiddenSet() {
+  try {
+    return new Set<string>([
+      ...JSON.parse(localStorage.getItem("pulse:hidden-recommendations") ?? "[]"),
+      ...JSON.parse(localStorage.getItem("pulse:less-like-recommendations") ?? "[]"),
+    ]);
+  } catch {
+    return new Set<string>();
+  }
+}
+
 function asTrack(item: RecommendedTrack, index: number): Track {
   const seconds = item.durationSec ?? 0;
   return { id: item.id, ytId: item.ytId, title: item.title, artist: item.artist, album: item.genre ?? "YouTube Music", duration: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, color: ["#829275", "#b78569", "#8783a1", "#c18e63"][index % 4], image: highQualityArtwork(item.cover, item.ytId) };
@@ -81,7 +92,7 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
     if (authLoading) return () => { active = false; };
     const refresh = (force = false) => {
       if (document.visibilityState === "hidden") return;
-      if (!force && Date.now() - lastRefreshAt < 60_000) return;
+      if (!force && Date.now() - lastRefreshAt < 30_000) return;
       lastRefreshAt = Date.now();
       const version = ++requestId.current;
       const hour = new Date().getHours();
@@ -89,25 +100,51 @@ export function HomeRecommendations({ mode = "home" }: { mode?: "home" | "discov
       if (mode === "home") requests.push(fetch("/api/library", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? "Listening history is not available yet."); return body; }));
       void Promise.allSettled(requests).then((results) => {
         if (!active || version !== requestId.current) return;
+        const hidden = readHiddenSet();
         const recommendations = results[0];
-        if (recommendations.status === "fulfilled") { let hidden = new Set<string>(); try { hidden = new Set([...JSON.parse(localStorage.getItem("pulse:hidden-recommendations") ?? "[]"), ...JSON.parse(localStorage.getItem("pulse:less-like-recommendations") ?? "[]")]); } catch { /* Feed can still load without local storage. */ } setFeed((current) => ({ ...current, shelves: (recommendations.value.shelves ?? []).map((shelf: Shelf) => ({ ...shelf, items: shelf.items.filter((item) => !hidden.has(item.ytId)) })), artists: recommendations.value.artists ?? [] })); setMessage(""); }
-        else setMessage(recommendations.reason instanceof Error ? recommendations.reason.message : "Recommendations are warming up.");
+        if (recommendations.status === "fulfilled") {
+          setFeed((current) => ({
+            ...current,
+            shelves: (recommendations.value.shelves ?? [])
+              .map((shelf: Shelf) => ({ ...shelf, items: shelf.items.filter((item) => !hidden.has(item.ytId)) }))
+              .filter((shelf: Shelf) => shelf.items.length > 0),
+            artists: recommendations.value.artists ?? [],
+          }));
+          setMessage("");
+        } else {
+          setMessage(recommendations.reason instanceof Error ? recommendations.reason.message : "Recommendations are warming up.");
+        }
         const library = results[1];
-        if (library?.status === "fulfilled") setFeed((current) => ({ ...current, recent: (library.value.recent ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })), liked: (library.value.liked ?? []).map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })) }));
+        if (library?.status === "fulfilled") {
+          setFeed((current) => ({
+            ...current,
+            recent: (library.value.recent ?? [])
+              .filter((item: RecommendedTrack) => !hidden.has(item.ytId))
+              .map((item: RecommendedTrack) => ({ ...item, reason: "Recently played" })),
+            liked: (library.value.liked ?? [])
+              .filter((item: RecommendedTrack) => !hidden.has(item.ytId))
+              .map((item: RecommendedTrack) => ({ ...item, reason: "Saved in your library" })),
+          }));
+        }
       }).finally(() => { if (active && version === requestId.current) setLoading(false); });
     };
     refresh(true);
-    const interval = window.setInterval(() => refresh(true), 5 * 60_000);
+    const interval = window.setInterval(() => refresh(true), 3 * 60_000);
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     const onListeningUpdated = () => refresh(true);
-    const hidePlayed = (event: Event) => {
-      const ytId = (event as CustomEvent<string>).detail;
-      if (ytId) setFeed((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => item.ytId !== ytId) })) }));
+    const removeTrackFromFeed = (ytId?: string) => {
+      if (!ytId) return;
+      setFeed((current) => ({
+        ...current,
+        shelves: current.shelves
+          .map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => item.ytId !== ytId) }))
+          .filter((shelf) => shelf.items.length > 0),
+        recent: current.recent.filter((item) => item.ytId !== ytId),
+        liked: current.liked.filter((item) => item.ytId !== ytId),
+      }));
     };
-    const onRecommendationFeedback = (event: Event) => {
-      const { ytId } = (event as CustomEvent<{ ytId?: string }>).detail ?? {};
-      if (ytId) setFeed((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => item.ytId !== ytId) })) }));
-    };
+    const hidePlayed = (event: Event) => removeTrackFromFeed((event as CustomEvent<string>).detail);
+    const onRecommendationFeedback = (event: Event) => removeTrackFromFeed((event as CustomEvent<{ ytId?: string }>).detail?.ytId);
     window.addEventListener("pulse:listening-updated", onListeningUpdated);
     window.addEventListener("pulse:recommendation-played", hidePlayed);
     window.addEventListener("pulse:recommendation-feedback", onRecommendationFeedback);

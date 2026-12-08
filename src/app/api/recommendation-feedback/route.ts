@@ -16,7 +16,8 @@ export async function POST(request: Request) {
     const { id: userId } = await getAnonymousUser();
     const { ytId, action } = parsed.data;
     const remove = action === "remove";
-    const [result] = await db()`
+    const sql = db();
+    const [result] = await sql`
       WITH target AS (
         SELECT t.id AS track_id,t.artist_id,t.genre,t.tags
         FROM tracks t WHERE t.yt_video_id=${ytId} LIMIT 1
@@ -38,18 +39,26 @@ export async function POST(request: Request) {
         SELECT ${userId}::uuid,genre,-1.5 FROM target WHERE genre IS NOT NULL AND ${!remove}
         ON CONFLICT (user_id,genre) DO UPDATE SET score=user_genre_affinity.score+EXCLUDED.score
         RETURNING genre
-      ), tags AS (
-        SELECT DISTINCT lower(tag_values.tag) AS tag FROM target CROSS JOIN LATERAL unnest(target.tags) AS tag_values(tag) WHERE length(tag_values.tag)>1
-      ), tag_affinity AS (
-        INSERT INTO user_tag_affinity (user_id,tag,score)
-        SELECT ${userId}::uuid,tag,-2.0 FROM tags WHERE ${!remove}
-        ON CONFLICT (user_id,tag) DO UPDATE SET score=user_tag_affinity.score+EXCLUDED.score
-        RETURNING tag
       ), invalidated AS (
         DELETE FROM recommendation_cache WHERE user_id=${userId}::uuid RETURNING user_id
       )
       SELECT track_id::text AS track_id FROM preference LIMIT 1
     `;
+    if (!remove) {
+      try {
+        await sql`
+          WITH target AS (SELECT tags FROM tracks WHERE yt_video_id=${ytId} LIMIT 1),
+          tags AS (
+            SELECT DISTINCT lower(tag_values.tag) AS tag
+            FROM target CROSS JOIN LATERAL unnest(target.tags) AS tag_values(tag)
+            WHERE length(tag_values.tag)>1
+          )
+          INSERT INTO user_tag_affinity (user_id,tag,score)
+          SELECT ${userId}::uuid,tag,-2.0 FROM tags
+          ON CONFLICT (user_id,tag) DO UPDATE SET score=user_tag_affinity.score+EXCLUDED.score
+        `;
+      } catch { /* Migration 005 tag table is optional. */ }
+    }
     if (!result) return NextResponse.json({ error: { message: "That song is not in your recommendations." } }, { status: 404 });
     return NextResponse.json({ saved: true, action });
   } catch (error) {

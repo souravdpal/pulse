@@ -557,3 +557,13 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #ff37
   .ai-playlist-studio.compact .ai-playlist-form-bottom{align-items:center;flex-direction:row}
   .ai-playlist-studio.compact .ai-playlist-form .feature-cta{white-space:normal}
 }
+
+.track-context-popover.track-context-portal {
+  position: fixed;
+  z-index: 120;
+  right: auto;
+  bottom: auto;
+  width: min(238px, calc(100vw - 24px));
+  max-height: min(68dvh, 470px);
+  overflow: auto;
+}

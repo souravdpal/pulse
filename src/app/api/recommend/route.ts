@@ -37,37 +37,109 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const radioSeed = params.get("seed");
     if (radioSeed) {
+      const seedTitle = params.get("title")?.trim() ?? "";
+      const seedArtist = params.get("artist")?.trim() ?? "";
       const [seed] = await sql`SELECT title, genre, COALESCE(a.name, '') AS artist, duration_sec FROM tracks t LEFT JOIN artists a ON a.id=t.artist_id WHERE t.yt_video_id=${radioSeed} LIMIT 1`;
       const [settings] = await sql`SELECT allow_long_mixes, show_explicit FROM user_settings WHERE user_id=${userId}::uuid`;
-      if (!seed) return NextResponse.json({ tracks: [] });
-      const seedIsLong = Number(seed.duration_sec) >= 600;
+      const showExplicit = settings?.show_explicit === true;
+      const allowLongMixes = settings?.allow_long_mixes === true;
+      const seedIsLong = Number(seed?.duration_sec) >= 600;
       const artists = await sql`SELECT a.name FROM user_artist_affinity aff JOIN artists a ON a.id=aff.artist_id WHERE aff.user_id=${userId}::uuid AND aff.score>0 ORDER BY aff.score DESC,aff.last_played DESC NULLS LAST LIMIT 8`;
       const genres = await sql`SELECT genre FROM user_genre_affinity WHERE user_id=${userId}::uuid AND score>0 ORDER BY score DESC LIMIT 8`;
-      const seedQueries = [...new Set([seed.artist, ...artists.map((row) => String(row.name)), seed.genre, ...genres.map((row) => String(row.genre))].filter(Boolean))];
+      const primaryArtist = String(seed?.artist || seedArtist || "").trim();
+      const primaryTitle = String(seed?.title || seedTitle || "").trim();
+      const seedQueries = [...new Set([primaryArtist, ...artists.map((row) => String(row.name)), seed?.genre, ...genres.map((row) => String(row.genre)), primaryTitle].filter(Boolean))];
+      if (seedQueries.length === 0) seedQueries.push("new music hits");
+
       const cursor = Math.max(0, Math.min(40, Number(params.get("cursor")) || 0));
-      const querySeed = seedQueries[cursor % Math.max(seedQueries.length, 1)] || seed.artist || seed.title;
-      const query = `${querySeed} songs`;
-      const discovery = await searchYouTubeMusic(query, 40, { showExplicit: settings?.show_explicit === true });
-      if (seedIsLong || settings?.allow_long_mixes === true) {
-        const mixes = await searchYouTubeMusic(query, 20, { type: "mixes", showExplicit: settings?.show_explicit === true });
-        discovery.push(...mixes);
-      }
       const [playedRows, dismissedRows] = await Promise.all([
         sql`SELECT t.yt_video_id FROM user_track_stats stats JOIN tracks t ON t.id=stats.track_id WHERE stats.user_id=${userId}::uuid AND stats.last_played>now()-interval '7 days'`,
         sql`SELECT t.yt_video_id FROM user_track_preferences pref JOIN tracks t ON t.id=pref.track_id WHERE pref.user_id=${userId}::uuid AND (pref.dismissed OR pref.less_like OR pref.rating<=2)`,
       ]);
-      const excluded = new Set([radioSeed, ...(params.get("exclude") ?? "").split(",").filter((value) => /^[A-Za-z0-9_-]{11}$/.test(value)).slice(0, 100), ...playedRows.map((row) => String(row.yt_video_id)), ...dismissedRows.map((row) => String(row.yt_video_id))]);
+      const hardExcluded = new Set([
+        radioSeed,
+        ...(params.get("exclude") ?? "").split(",").filter((value) => /^[A-Za-z0-9_-]{11}$/.test(value)).slice(0, 100),
+        ...dismissedRows.map((row) => String(row.yt_video_id)),
+      ]);
+      const softExcluded = new Set([...hardExcluded, ...playedRows.map((row) => String(row.yt_video_id))]);
       const excludedArtists = new Set((params.get("excludeArtists") ?? "").split("|").map(artistKey).filter(Boolean));
-      const counts = new Map<string, number>();
-      const tracks = discovery.filter((track) => {
-        if (excluded.has(track.ytId) || !((track.durationSec >= 45 && track.durationSec < 600) || ((seedIsLong || settings?.allow_long_mixes === true) && track.durationSec >= 600))) return false;
-        const key = artistKey(track.artist);
-        if (excludedArtists.has(key)) return false;
-        const count = counts.get(key) ?? 0;
-        if (count >= 2) return false;
-        counts.set(key, count + 1);
-        return true;
-      }).slice(0, 16).map((track) => ({ id: track.id, ytId: track.ytId, title: track.title, artist: track.artist, durationSec: track.durationSec, cover: track.image, genre: track.genre, reason: cursor ? `Because you listen to ${querySeed}` : `Radio based on ${seed.artist || seed.title}`, score: track.score }));
+
+      const filterCandidates = (
+        candidates: Array<{ id: string; ytId: string; title: string; artist: string; durationSec: number; image: string; genre: string | null; score: number }>,
+        excludedSet: Set<string>,
+        respectExcludedArtists: boolean,
+      ) => {
+        const counts = new Map<string, number>();
+        return candidates.filter((track) => {
+          const validDuration = (track.durationSec >= 45 && track.durationSec < 600) || ((seedIsLong || allowLongMixes) && track.durationSec >= 600);
+          if (excludedSet.has(track.ytId) || !validDuration) return false;
+          const key = artistKey(track.artist);
+          if (respectExcludedArtists && excludedArtists.has(key)) return false;
+          const count = counts.get(key) ?? 0;
+          if (count >= 2) return false;
+          counts.set(key, count + 1);
+          return true;
+        });
+      };
+
+      let querySeed = seedQueries[cursor % seedQueries.length];
+      let discovery: Awaited<ReturnType<typeof searchYouTubeMusic>> = [];
+      const maxAttempts = Math.min(3, seedQueries.length);
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const candidateSeed = seedQueries[(cursor + attempt) % seedQueries.length];
+        const query = `${candidateSeed} songs`;
+        try {
+          const batch = await searchYouTubeMusic(query, 40, { showExplicit });
+          if (seedIsLong || allowLongMixes) {
+            const mixes = await searchYouTubeMusic(query, 20, { type: "mixes", showExplicit });
+            batch.push(...mixes);
+          }
+          if (filterCandidates(batch, softExcluded, true).length > 0 || attempt === maxAttempts - 1) {
+            querySeed = candidateSeed;
+            discovery = batch;
+            if (filterCandidates(batch, softExcluded, true).length > 0) break;
+          } else if (discovery.length === 0) {
+            discovery = batch;
+            querySeed = candidateSeed;
+          }
+        } catch (searchError) {
+          console.error("Radio search failed:", searchError instanceof Error ? searchError.message : "search error");
+        }
+      }
+
+      let filtered = filterCandidates(discovery, softExcluded, true);
+      if (filtered.length === 0) filtered = filterCandidates(discovery, hardExcluded, false);
+
+      let tracks = filtered.slice(0, 16).map((track) => ({
+        id: track.id,
+        ytId: track.ytId,
+        title: track.title,
+        artist: track.artist,
+        durationSec: track.durationSec,
+        cover: track.image,
+        genre: track.genre,
+        reason: cursor ? `Because you listen to ${querySeed}` : `Radio based on ${primaryArtist || primaryTitle || querySeed}`,
+        score: track.score,
+      }));
+
+      if (tracks.length === 0) {
+        const dbFallback = await sql`
+          SELECT t.id::text AS id, t.yt_video_id, t.title, COALESCE(a.name, 'Unknown artist') AS artist,
+            t.duration_sec, t.thumbnail_url, t.genre,
+            (20 + LEAST(40, ln(COALESCE(t.view_count, 0)::double precision + 1) * 5))::real AS score
+          FROM tracks t
+          LEFT JOIN artists a ON a.id = t.artist_id
+          WHERE t.is_playable = true
+            AND t.yt_video_id <> ${radioSeed}
+            AND t.duration_sec BETWEEN 45 AND 599
+            AND (${showExplicit} OR t.is_explicit = false)
+          ORDER BY random()
+          LIMIT 16
+        `;
+        const rows = (dbFallback as unknown as TrackRow[]).filter((row) => !hardExcluded.has(row.yt_video_id));
+        tracks = diverse(rows, 16, 2).map((row) => format(row, "From your listening catalog"));
+      }
+
       return NextResponse.json({ tracks, cursor, nextCursor: cursor + 1, hasMore: tracks.length > 0 }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const isHome = params.get("mode") === "home";
@@ -272,4 +344,3 @@ export async function GET(request: Request) {
     }
   }
 }
-
